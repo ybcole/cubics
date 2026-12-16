@@ -704,7 +704,7 @@ The [2026-11-21 audit](docs/milestones/STATUS_2026-11-21.md) identifies source e
 | M09 | [Current audit](docs/milestones/STATUS_2026-11-21.md#m09); [source](src/lib/live/budget.ts) | Open; full exit checks and sign-off pending |
 | M10 | [Current audit](docs/milestones/STATUS_2026-11-21.md#m10); [source](src/app/spaces/[id]/page.tsx) | Open; full exit checks and sign-off pending |
 | M11 | [Current audit](docs/milestones/STATUS_2026-11-21.md#m11); [source](src/components/RemoteCursors.tsx) | Open; full exit checks and sign-off pending |
-| M12 | [Current audit](docs/milestones/STATUS_2026-11-21.md#m12); [source](src/components/SpaceRail.tsx) | Open; full exit checks and sign-off pending |
+| M12 | [Current audit](docs/milestones/STATUS_2026-11-21.md#m12); [source](src/components/AppHeader.tsx) | Open; full exit checks and sign-off pending |
 | M13 | [Current audit](docs/milestones/STATUS_2026-11-21.md#m13); [source](prisma/schema.prisma) | Open; full exit checks and sign-off pending |
 | M14 | [Current audit](docs/milestones/STATUS_2026-11-21.md#m14); [source](src/app/v1/workspaces/[id]/snapshot/route.ts) | Open; full exit checks and sign-off pending |
 | M15 | [Current audit](docs/milestones/STATUS_2026-11-21.md#m15); [source](socket-server.cjs) | Open; full exit checks and sign-off pending |

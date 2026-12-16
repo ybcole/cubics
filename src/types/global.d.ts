@@ -21,6 +21,9 @@ declare global {
       platform: string;
       electronVersion: string;
       onOpenUrl: (callback: (url: string) => void) => () => void;
+      setFullscreen: (on: boolean) => Promise<{ fullscreen: boolean }>;
+      onFullscreenChange: (callback: (on: boolean) => void) => () => void;
+      onGuestFocus: (callback: (webContentsId: number) => void) => () => void;
       notifyBrowserAuthChange: (previousUserId: string, nextUserId: string | null) => Promise<{ revoked: boolean }>;
       onBrowserAccountRevoked: (callback: (detail: { userId: string }) => void) => () => void;
       getBrowserPartition: (kind: "personal" | "tab" | "shared", widgetId: string | null, expectedUserId: string) => Promise<string>;

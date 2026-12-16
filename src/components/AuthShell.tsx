@@ -5,20 +5,18 @@ export function AuthShell({
   subtitle,
   children,
 }: {
-  subtitle: string;
+  subtitle?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="min-h-screen flex items-center justify-center bg-canvas p-4">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <Link
-            href="/"
-            className="text-display text-fg"
-          >
-            Cubics
+        <div className="flex flex-col items-center text-center mb-8">
+          <Link href="/" className="auth-brand" aria-label="Cubics home">
+            <span className="auth-logo" aria-hidden="true" />
+            <span className="auth-wordmark">cubics</span>
           </Link>
-          <p className="text-body text-fg-muted mt-2">{subtitle}</p>
+          {subtitle ? <p className="text-body text-fg-muted mt-2">{subtitle}</p> : null}
         </div>
         <div className="card rounded-lg p-8">
           {children}

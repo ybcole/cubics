@@ -90,7 +90,7 @@ test("M05 malicious symlink and altered ciphertext cannot escape Personal vault"
 test("M05 API and UI never sync Personal URLs to PostgreSQL after vault rollout",()=>{
   const read=p=>fs.readFileSync(path.resolve(__dirname,"../../",p),"utf8");
   const api=read("src/app/api/spaces/[id]/widgets/route.ts");
-  const cloud=read("src/app/spaces/[id]/page.tsx");
+  const cloud=read("src/components/SpaceCanvasPage.tsx");
   const view=read("src/components/PersonalTabView.tsx");
   const owner=read("src/app/api/spaces/[id]/widgets/[widgetId]/personal-vault/route.ts");
   const main=read("electron/main.js");

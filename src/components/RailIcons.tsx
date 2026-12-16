@@ -132,9 +132,12 @@ interface SpaceTileProps {
   avatar?: string | null;
   /** Force the neutral "Add new" tile. */
   add?: boolean;
+  /** Render only the glyph/initial/avatar with no tile fill or border. */
+  bare?: boolean;
 }
 
-export function SpaceTile({ id: _id, name, avatar, add }: SpaceTileProps) {
+export function SpaceTile({ id: _id, name, avatar, add, bare }: SpaceTileProps) {
+  const base = bare ? "rail-tile rail-tile-bare" : "rail-tile";
   if (add) {
     // "Join space": a clean outline log-in icon, same line style as the rest of the rail.
     return (
@@ -145,7 +148,7 @@ export function SpaceTile({ id: _id, name, avatar, add }: SpaceTileProps) {
   }
   if (avatar) {
     return (
-      <span className="rail-tile rail-tile-photo" aria-hidden>
+      <span className={`${base} rail-tile-photo`} aria-hidden>
         <img src={avatar} alt="" />
       </span>
     );
@@ -153,7 +156,7 @@ export function SpaceTile({ id: _id, name, avatar, add }: SpaceTileProps) {
   const glyph = glyphFor(name);
   const initial = name.replace(/[^a-zA-Z0-9]/g, "").charAt(0).toUpperCase() || "S";
   return (
-    <span className="rail-tile" aria-hidden>
+    <span className={base} aria-hidden>
       {glyph ? <GlyphSvg glyph={glyph} /> : initial}
     </span>
   );

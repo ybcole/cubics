@@ -157,6 +157,7 @@ function ViewerSurface({ widget, mode, hostName, userName, lodZoom }: ViewerSurf
   const lastMoveSent = useRef(0);
   const [visible, setVisible] = useState(false);
   const [ratio, setRatio] = useState(0);
+  const [box, setBox] = useState({ w: 0, h: 0 });
   const [playing, setPlaying] = useState(false);
   const [poster, setPoster] = useState<string | null>(() => posters.get(widget.id) ?? null);
   const [error, setError] = useState("");
@@ -179,8 +180,34 @@ function ViewerSurface({ widget, mode, hostName, userName, lodZoom }: ViewerSurf
     });
   }, []);
 
+  // Measure the surface's real on-screen size. getBoundingClientRect includes
+  // the canvas camera scale and the fullscreen size, so the stream resolution
+  // always matches what the viewer actually sees: the same tab is pixel-sharp
+  // windowed and in fullscreen, and never stretched to fit a guessed size.
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const rect = el.getBoundingClientRect();
+      setBox(prev =>
+        Math.abs(prev.w - rect.width) < 0.5 && Math.abs(prev.h - rect.height) < 0.5
+          ? prev
+          : { w: rect.width, h: rect.height });
+    };
+    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(measure); };
+    measure();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [lodZoom]);
+
   // tell the budget how many screen pixels this tab is worth
-  const area = visible ? widget.w * lodZoom * widget.h * lodZoom * Math.max(ratio, 0.05) : 0;
+  const area = visible ? box.w * box.h * Math.max(ratio, 0.05) : 0;
   useEffect(() => {
     if (area > 0) reportDemand(widget.id, area);
     else clearDemand(widget.id);
@@ -205,11 +232,15 @@ function ViewerSurface({ widget, mode, hostName, userName, lodZoom }: ViewerSurf
     if (!session) return;
     if (tier === "low") {
       session.setView(widget.id, { low: true });
-    } else {
-      const dpr = window.devicePixelRatio || 1;
-      session.setView(widget.id, { width: widget.w * lodZoom * dpr, height: widget.h * lodZoom * dpr });
+      return;
     }
-  }, [tier, widget.id, widget.w, widget.h, lodZoom]);
+    if (box.w < 1 || box.h < 1) return;
+    const dpr = window.devicePixelRatio || 1;
+    session.setView(widget.id, {
+      width: Math.round(box.w * dpr),
+      height: Math.round(box.h * dpr),
+    });
+  }, [tier, widget.id, box.w, box.h]);
   const applyViewRef = useRef(applyView);
   applyViewRef.current = applyView;
 

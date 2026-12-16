@@ -33,6 +33,7 @@ A check mark is conditional on verified identity and room membership; it does **
 3. Electron IPC: permissioned authenticated renderer, sender/guest `webContents` ID and session generation match, OS capture authorization; reject unknown channels.
 4. LiveKit token endpoint: workspace membership, host/viewer role, minimally necessary grant and expiration.
 5. Local profile operations: user/device identity and profile owner; no background or shared copy of cookies.
+6. Local guest mode: signed-out local Home spaces/widgets stay in device localStorage and Personal destinations stay in the device vault. The main process accepts the `local` partition/vault scope only from the trusted top-level renderer; it implies no cloud identity, membership, sync or media token.
 
 ## Current gaps
 

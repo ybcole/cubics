@@ -1,6 +1,6 @@
 "use strict";
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
-function moduleAt(file,extra={},requireMock){const context={exports:{},AbortController,Blob,Uint8Array,atob,console,...extra,require:requireMock??(()=>({}))};
+function moduleAt(file,extra={},requireMock){const context={exports:{},AbortController,Blob,Uint8Array,atob,console,performance,setTimeout,clearTimeout,...extra,require:requireMock??(()=>({}))};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../../',file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,context);return context.exports;}
 const{createPreviewCoordinator}=moduleAt('src/lib/canvas/preview-cache.ts');
 const{createPreviewMotion}=moduleAt('src/lib/canvas/preview-motion.ts');
@@ -31,6 +31,19 @@ test('M11 cached preview LRU respects image, encoded-byte and decoded-pixel budg
   const s=h.cache.stats();assert.ok(s.count<=limits.count);assert.ok(s.bytes<=limits.bytes);assert.ok(s.pixels<=limits.pixels);
   assert.ok(h.released.includes('a'));a.dispose();b.dispose();c.dispose();assert.equal(h.released.length,3);
  }
+});
+
+test('M11 exact input snapshots install immediately and abort cleanly at the budget',async()=>{
+ const h=pool(),a=h.add('a',async()=>h.image('exact'));
+ a.visible(true);
+ assert.equal(await a.instant(new AbortController().signal,1000000),true);
+ assert.equal(h.cache.stats().count,1);
+ assert.ok(h.published.some(([name,image])=>name==='a'&&image.url==='blob:exact'));
+ const b=h.add('b',async()=>{await new Promise(r=>setTimeout(r,20));return h.image('late');});
+ b.visible(true);const aborted=new AbortController();
+ const pending=b.instant(aborted.signal,1000000);aborted.abort();
+ assert.equal(await pending,false);assert.equal(h.published.some(([name])=>name==='b'),false);
+ a.dispose();b.dispose();
 });
 
 test('M05 deleting a tab before preview publication releases its prepared image',async()=>{
@@ -74,21 +87,43 @@ test('M10 preview-mode disposal cancels timers and restores live visuals',()=>{
  assert.deepEqual(h.changes,[true,false]);assert.equal(h.timers.size,0);
 });
 
-function preparer(){const jobs=new Map(),revoked=[],removed=[];let resized=0,resolveDecode;
+function preparer(){const jobs=new Map(),revoked=[],removed=[];let resized=0,encoded=0,resolveDecode;
  class Image{set src(value){this.url=value;}decode(){return new Promise(resolve=>{resolveDecode=resolve;});}removeAttribute(name){removed.push(name);}}
- const work={enqueue:(key,fn)=>jobs.set(key,fn),cancel:key=>jobs.delete(key)};
+ const work={epoch:0,enqueue:(key,fn)=>jobs.set(key,fn),cancel:key=>jobs.delete(key)};
  const exports=moduleAt('src/lib/browser/useTabPreview.ts',{Image,URL:{createObjectURL:()=> 'blob:private-local',revokeObjectURL:url=>revoked.push(url)}},name=>{
   if(name==='react')return{};if(name.includes('deferred-work'))return{canvasWork:work};if(name.includes('preview-cache'))return{createPreviewCoordinator};return{};
  });
- const native={isEmpty:()=>false,getSize:()=>({width:1920,height:1080}),resize(options){resized++;assert.ok(options.width<=960&&options.height<=720);return this;},toDataURL:()=> 'data:image/png;base64,AQID'};
- return{jobs,revoked,removed,native,prepare:exports.prepareGuestPreview,get resized(){return resized;},decode(){resolveDecode();},flush(){const[key,fn]=[...jobs][0];jobs.delete(key);fn();}};
+ const native={isEmpty:()=>false,getSize:()=>({width:1920,height:1080}),resize(options){resized++;assert.ok(options.width*options.height<=3000000);return this;},toDataURL:()=>{encoded++;return 'data:image/png;base64,AQID';}};
+ return{jobs,revoked,removed,native,work,get encoded(){return encoded;},prepare:exports.prepareGuestPreview,get resized(){return resized;},decode(){resolveDecode();},flush(){const[key,fn]=[...jobs][0];jobs.delete(key);fn();}};
 }
 
 test('M11 native readback completion does not encode eagerly during renewed movement',async()=>{
  const h=preparer(),abort=new AbortController(),guest={isConnected:true,capturePage:async()=>h.native};
- const promise=h.prepare(guest,abort.signal);await settle();assert.equal(h.resized,0);assert.equal(h.jobs.size,1);
- h.flush();assert.equal(h.resized,1);h.decode();const image=await promise;
+ const promise=h.prepare(guest,abort.signal);await settle();assert.equal(h.encoded,0);assert.equal(h.jobs.size,1);
+ h.flush();assert.equal(h.encoded,1);h.decode();const image=await promise;
  assert.equal(image.url,'blob:private-local');assert.ok(image.pixels<=6e6);image.release();image.release();assert.equal(h.revoked.length,1);
+});
+
+test('M11 captures that overlap input, a moving/hidden guest or a changed aspect are discarded',async()=>{
+ const h=preparer();
+ const raced={isConnected:true,closest:()=>null,capturePage:async()=>{h.work.epoch++;return h.native;}};
+ await assert.rejects(h.prepare(raced,new AbortController().signal),/Preview canceled/);
+ assert.equal(h.resized,0);assert.equal(h.jobs.size,0);
+ const moving={isConnected:true,closest:()=>({}),capturePage:async()=>h.native};
+ await assert.rejects(h.prepare(moving,new AbortController().signal),/Preview canceled/);
+ assert.equal(h.resized,0);assert.equal(h.jobs.size,0);
+ const wrongAspect={isConnected:true,clientWidth:640,clientHeight:480,closest:()=>null,capturePage:async()=>h.native};
+ await assert.rejects(h.prepare(wrongAspect,new AbortController().signal),/aspect changed/);
+ assert.equal(h.resized,0);assert.equal(h.jobs.size,0);
+});
+
+test('M11 encoding is abandoned when camera input resumes before the idle stage',async()=>{
+ const h=preparer(),abort=new AbortController();
+ const guest={isConnected:true,capturePage:async()=>h.native};
+ const promise=h.prepare(guest,abort.signal);await settle();assert.equal(h.jobs.size,1);
+ h.work.epoch++;h.flush();
+ await assert.rejects(promise,/Preview canceled/);
+ assert.equal(h.encoded,0);assert.equal(h.jobs.size,0);
 });
 
 test('M05 revocation cancels queued image preparation and revokes decoded local URLs',async()=>{
@@ -100,12 +135,20 @@ test('M05 revocation cancels queued image preparation and revokes decoded local 
 
 test('M05 preview integration does not replace/destroy/pause/mute the native guest or sync pixels',()=>{
  const read=file=>fs.readFileSync(path.resolve(__dirname,'../../',file),'utf8');
- const view=read('src/components/PersonalTabView.tsx'),hook=read('src/lib/browser/useTabPreview.ts'),css=read('src/app/globals.css');
+ const view=read('src/components/PersonalTabView.tsx'),hook=read('src/lib/browser/useTabPreview.ts'),css=read('src/app/globals.css'),page=read('src/components/SpaceCanvasPage.tsx');
  assert.match(view,/<webview/);assert.match(view,/key=\{partition \+ ":" \+ generation\}/);
  assert.match(view,/useTabPreview\(containerRef, frameRef, previewScope, ready\)/);
- assert.doesNotMatch(hook,/localStorage|fetch\(|\.emit\(|pause\(|setAudioMuted|loadURL|executeJavaScript|destroy\(/);
- assert.match(hook,/did-start-loading/);assert.match(hook,/record.dispose\(\)/);
- assert.match(css,/\[data-camera-moving="true"\] \[data-camera-guest="true"\] webview \{ display: none !important/);
+ assert.doesNotMatch(hook,/localStorage|fetch\(|\.emit\(|pause\(|setAudioMuted|loadURL|executeJavaScript|destroy\(|did-start-loading/);
+ assert.match(hook,/addEventListener\("did-navigate", invalidate\)/);
+ assert.match(hook,/addEventListener\("did-navigate-in-page", refresh\)/);
+ assert.match(hook,/ResizeObserver/);
+ assert.match(hook,/data-preview-stale/);assert.match(hook,/syncStale/);
+ assert.match(hook,/captureVisibleSnapshots/);assert.match(hook,/data-preview-live/);
+ assert.doesNotMatch(page,/captureVisibleSnapshots|cancelExactSnapshots|releaseInstantSnapshots|exactSnapshotting|panSnapshotFired/);
+ assert.match(hook,/record.dispose\(\)/);
+ assert.match(css,/\[data-camera-moving="true"\] \[data-camera-guest="true"\]\[data-camera-preview="true"\]:not\(\[data-preview-stale="true"\]\) webview \{ display: none !important/);
+ assert.match(css,/\[data-camera-moving="true"\] \[data-camera-preview="true"\]:not\(\[data-preview-stale="true"\]\) \.camera-preview \{ opacity: 1; \}/);
+ assert.doesNotMatch(view,/camera-preview-fallback/);assert.doesNotMatch(css,/camera-preview-fallback/);
 });
 
 test('M11 oversized guest surfaces decline native readback',async()=>{
@@ -137,7 +180,7 @@ test('M11 DOM-ready guests can prepare a preview while subresources are still lo
 
 
 test('M10 retained pre-update motion controllers cannot block pan, zoom or WASD',()=>{
- const file=path.resolve(__dirname,'../../src/app/spaces/[id]/page.tsx');
+ const file=path.resolve(__dirname,'../../src/components/SpaceCanvasPage.tsx');
  const source=fs.readFileSync(file,'utf8');
  const ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  const calls=[];
@@ -158,7 +201,7 @@ test('M11 adaptive snapshot budget retains forty prepared tab images instead of 
  const records=Array.from({length:40},(_,i)=>h.add(String(i),async(_signal,maxPixels)=>{budgets.push(maxPixels);return h.image(String(i),1000,maxPixels);}));
  records.forEach(record=>record.visible(true));await h.drain();
  assert.equal(h.cache.stats().count,40);assert.equal(h.released.length,0);
- assert.ok(budgets.every(budget=>budget===200000));assert.ok(h.cache.stats().pixels<=8000000);
+ assert.ok(budgets.every(budget=>budget===1600000));assert.ok(h.cache.stats().pixels<=64000000);
  records.forEach(record=>record.dispose());assert.equal(h.cache.stats().count,0);
 });
 
@@ -177,10 +220,13 @@ test('M11 snapshot encoding scales down to the per-tab decoded pixel budget',asy
 
 test('M10 dragging uses the same prepared snapshot and holds background capture until drop',()=>{
  const read=file=>fs.readFileSync(path.resolve(__dirname,'../../',file),'utf8');
- const view=read('src/components/PersonalTabView.tsx'),css=read('src/app/globals.css'),page=read('src/app/spaces/[id]/page.tsx');
+ const view=read('src/components/PersonalTabView.tsx'),css=read('src/app/globals.css'),page=read('src/components/SpaceCanvasPage.tsx');
  assert.doesNotMatch(view,/widget-drag-placeholder/);
  assert.match(view,/data-preview-dragging=\{isDragging/);
- assert.match(css,/\[data-preview-dragging="true"\]\[data-camera-preview="true"\] \.camera-preview,/);
+ assert.match(css,/\[data-preview-dragging="true"\]\[data-camera-preview="true"\]:not\(\[data-preview-stale="true"\]\) \.camera-preview,/);
+ // Resizing changes the card aspect ratio while the snapshot keeps its capture
+ // aspect, so it must crop instead of stretching (fill) to the new box.
+ assert.match(css,/\.camera-preview \{[^}]*object-fit: cover;[^}]*object-position: top left;/);
  assert.equal((page.match(/canvasWork.hold\(widgetWorkHold.current\)/g)||[]).length,2);
  assert.equal((page.match(/canvasWork.release\(widgetWorkHold.current\)/g)||[]).length,3);
 });

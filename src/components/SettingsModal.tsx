@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useUser } from "@clerk/nextjs";
 import { Bell, CalendarDays, Clock3, Mail, Settings2, ShieldCheck, UserRound, X } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { AccountSettings } from "@/components/AccountSettings";
@@ -28,6 +30,7 @@ const SECTIONS = [
 type SectionId = typeof SECTIONS[number]["id"];
 
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
+  const { isLoaded, user } = useUser();
   const [section, setSection] = useState<SectionId>("account");
   const accountButton = useRef<HTMLButtonElement>(null);
   const selected = SECTIONS.find(item => item.id === section)!;
@@ -79,7 +82,22 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         <div className="settings-content">
           {/* Keep the real account form mounted so a section switch keeps its draft. */}
           <section id="settings-account" className="settings-panel" hidden={section !== "account"} aria-labelledby="account-settings-title">
-            <AccountSettings open={open} onClose={onClose} />
+            {!isLoaded ? (
+              <div className="settings-panel-loading"><div className="spinner" /></div>
+            ) : user ? (
+              <AccountSettings open={open} onClose={onClose} />
+            ) : (
+              <div className="settings-signed-out">
+                <header className="settings-section-header">
+                  <h2 id="account-settings-title" className="text-h2 text-fg">Account</h2>
+                  <p className="text-small text-fg-muted">Sign in or create an account to see your spaces across devices and use Live and Shared tabs. Home is always your device-local canvas; signing in shows your account&apos;s spaces in the top-right menu, and local spaces stay on this device.</p>
+                </header>
+                <div className="settings-signed-out-actions">
+                  <Link href="/sign-in" className="btn btn-primary">Sign in</Link>
+                  <Link href="/sign-up" className="btn btn-secondary">Create account</Link>
+                </div>
+              </div>
+            )}
           </section>
           {section !== "account" && (
             <section id="settings-placeholder" className="settings-panel" aria-labelledby="settings-placeholder-title">

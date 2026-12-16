@@ -69,14 +69,21 @@ test('M12.06 floating field preserves draft when focus moves to Search; IME does
 });
 
 test('M12.06 canvas shortcut ignores controls/dialogs/repeats and uses existing private creation', () => {
-  const canvas = read('src/app/spaces/[id]/page.tsx');
+  const canvas = read('src/components/SpaceCanvasPage.tsx');
   assert.match(canvas, /e\.defaultPrevented \|\| e\.isComposing \|\| e\.repeat/);
-  assert.match(canvas, /showTabPicker \|\| showCanvasSearch \|\| document\.querySelector\('\[role="dialog"\]'\)/);
+  assert.match(canvas, /showTabPicker \|\| document\.querySelector\('\[role="dialog"\]'\)/);
   assert.match(canvas, /target\?\.closest\('button, a,/);
   assert.match(canvas, /if \(e\.key === "Enter" && !e\.shiftKey\)/);
+  // Enter now summons the frameless top HUD and focuses its search field.
+  assert.match(canvas, /setHeaderOpen\(true\)/);
+  assert.match(canvas, /document\.getElementById\("cubics-global-search"\)\?\.focus\(\)/);
   assert.match(canvas, /void openInNewWidget\(url\)/);
   assert.match(canvas, /writePersonalNavigation\(roomId, widget\.id, clerkUserId, url\)/);
-  const search = read('src/components/CanvasSearch.tsx');
-  assert.match(search, /<Modal open/);
-  assert.match(search, /opener\.focus\(\{ preventScroll: true \}\)/);
+  const header = read('src/components/AppHeader.tsx');
+  assert.match(header, /<AddressField/);
+  assert.match(header, /inputId="cubics-global-search"/);
+  assert.match(header, /\bheader\b/);
+  // Hidden until Enter, and frameless: no persistent `.app-header` bar.
+  assert.match(header, /if \(!open\) return null/);
+  assert.doesNotMatch(header, /app-header/);
 });

@@ -16,6 +16,26 @@ const bridge = Object.freeze({
     ipcRenderer.on("cubics:open-url", listener);
     return () => ipcRenderer.removeListener("cubics:open-url", listener);
   },
+  // Presentation-only: promote one tab to the whole display (OS fullscreen).
+  setFullscreen(on) {
+    if (typeof on !== "boolean") return Promise.reject(new TypeError("Invalid fullscreen state"));
+    return ipcRenderer.invoke("cubics:set-fullscreen", on);
+  },
+  onFullscreenChange(callback) {
+    if (typeof callback !== "function") throw new TypeError("Callback required");
+    const listener = (_event, on) => { if (typeof on === "boolean") callback(on); };
+    ipcRenderer.on("cubics:fullscreen-changed", listener);
+    return () => ipcRenderer.removeListener("cubics:fullscreen-changed", listener);
+  },
+  // A browser guest gained focus (clicked inside a tab); the host should raise it.
+  onGuestFocus(callback) {
+    if (typeof callback !== "function") throw new TypeError("Callback required");
+    const listener = (_event, id) => {
+      if (Number.isSafeInteger(id) && id > 0) callback(id);
+    };
+    ipcRenderer.on("cubics:guest-focus", listener);
+    return () => ipcRenderer.removeListener("cubics:guest-focus", listener);
+  },
   // A renderer can request a scope, but the main process obtains the
   // authoritative account identity from the authenticated hosted API.
   notifyBrowserAuthChange(previousUserId, nextUserId) {

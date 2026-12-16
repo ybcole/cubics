@@ -19,6 +19,9 @@ export function createDeferredWork(clock: WorkClock, quietMs = 100, spacingMs = 
   let idle: number | null = null;
   let disposed = false;
   let generation = 0;
+  // Monotonic input epoch: lets interrupted readbacks detect that a capture
+  // spanned camera/drag input and must not be published.
+  let epoch = 0;
   const cancelScheduled = () => {
     generation++;
     if (timer !== null) clock.cancel(timer);
@@ -62,12 +65,13 @@ export function createDeferredWork(clock: WorkClock, quietMs = 100, spacingMs = 
   };
   return {
     touch() {
+      epoch++;
       quietUntil = clock.now() + quietMs;
       // A native idle callback already admitted before new input must not run.
       if (idle !== null) { generation++; clock.idle?.cancel(idle); idle = null; }
       arm();
     },
-    hold(key: object) { holds.add(key); cancelScheduled(); },
+    hold(key: object) { epoch++; holds.add(key); cancelScheduled(); },
     release(key: object) {
       if (!holds.delete(key)) return;
       quietUntil = clock.now() + quietMs;
@@ -87,6 +91,7 @@ export function createDeferredWork(clock: WorkClock, quietMs = 100, spacingMs = 
       jobs.clear(); holds.clear(); cancelScheduled();
     },
     get pending() { return jobs.size; },
+    get epoch() { return epoch; },
   };
 }
 

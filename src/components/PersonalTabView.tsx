@@ -186,7 +186,6 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
             </span>
           </div>
         )}
-        <div className="camera-preview-fallback" aria-hidden="true"><span className="text-small">Personal tab</span></div>
         {previewUrl && (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={previewUrl} alt="" aria-hidden="true" draggable={false} className="camera-preview" />

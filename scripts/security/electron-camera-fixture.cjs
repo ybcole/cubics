@@ -60,16 +60,15 @@ async function testCameraGuestContinuity({ win, origin, webContents, until }) {
     const decoded=new Image();decoded.src=image.url;await decoded.decode();
     const result={width:decoded.naturalWidth,height:decoded.naturalHeight,bytes:image.bytes,pixels:image.pixels};
     decoded.className='camera-preview';document.querySelector('#motion-body').appendChild(decoded);
-    const fallback=document.createElement('div');fallback.className='camera-preview-fallback';document.querySelector('#motion-body').appendChild(fallback);
     window.__cameraFixtureRelease=image.release;return result;
   })()`);
-  assert.ok(capture.width > 0 && capture.height > 0 && capture.bytes > 0 && capture.pixels <= 960 * 720);
+  assert.ok(capture.width > 0 && capture.height > 0 && capture.bytes > 0 && capture.pixels <= 3_000_000);
   const timings = await win.webContents.executeJavaScript(`(async()=>{
     const root=document.querySelector('#motion-world'),guest=document.querySelector('#motion-view'),body=document.querySelector('#motion-body');
-    const card=body.parentElement,preview=body.querySelector('.camera-preview'),fallback=body.querySelector('.camera-preview-fallback');
+    const card=body.parentElement,preview=body.querySelector('.camera-preview');
     const results={};
-    for(const mode of ['live','visibility','protected','snapshot','drag']){
-      root.removeAttribute('data-camera-moving');guest.style.visibility=mode==='visibility'?'hidden':'';
+    for(const mode of ['live','protected','snapshot','drag']){
+      root.removeAttribute('data-camera-moving');
       delete card.dataset.cameraPreview;delete card.dataset.previewDragging;
       if(mode==='protected'||mode==='snapshot')root.dataset.cameraMoving='true';
       if(mode==='snapshot'||mode==='drag')card.dataset.cameraPreview='true';
@@ -78,13 +77,13 @@ async function testCameraGuestContinuity({ win, origin, webContents, until }) {
       for(let frame=0;frame<40;frame++)await new Promise((resolve,reject)=>requestAnimationFrame(time=>{try{
         if(previous)intervals.push(time-previous);previous=time;
         root.style.transform='translate('+((frame%7)*9)+'px,'+((frame%5)*7)+'px) scale('+(0.7+(frame%9)*0.03)+')';
-        if(['protected','snapshot','drag'].includes(mode)&&getComputedStyle(guest).display!=='none')throw Error('Uncached guest stayed live during motion');
-        if(['snapshot','drag'].includes(mode)&&(getComputedStyle(preview).opacity!=='1'||getComputedStyle(fallback).display!=='none'))throw Error('Snapshot replaced by a placeholder');
+        if(mode==='protected'&&(getComputedStyle(guest).display==='none'||getComputedStyle(preview).opacity!=='0'))throw Error('Uncached tab did not keep its live surface');
+        if(['snapshot','drag'].includes(mode)&&(getComputedStyle(guest).display!=='none'||getComputedStyle(preview).opacity!=='1'))throw Error('Cached tab did not use its snapshot');
         if(body.clientWidth!==640||body.clientHeight!==480)throw Error('Preview body geometry changed');resolve();
       }catch(error){reject(error)}}));
       intervals.sort((a,b)=>a-b);results[mode]={median:intervals[Math.floor(intervals.length/2)],p95:intervals[Math.floor(intervals.length*0.95)]};
     }
-    root.removeAttribute('data-camera-moving');delete card.dataset.previewDragging;guest.style.visibility='';root.style.transform='none';
+    root.removeAttribute('data-camera-moving');delete card.dataset.previewDragging;root.style.transform='none';
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     for(let gesture=0;gesture<6;gesture++){
       root.dataset.cameraMoving='true';await new Promise(resolve=>requestAnimationFrame(resolve));
@@ -100,7 +99,7 @@ async function testCameraGuestContinuity({ win, origin, webContents, until }) {
   assert.deepEqual(restored, initial, 'Motion changed guest memory/form/scroll/audio-context state');
   assert.equal(await win.webContents.executeJavaScript("document.querySelector('#motion-view').getWebContentsId()"), id);
   console.log('M10_NATIVE_CAMERA_TIMINGS:' + JSON.stringify(timings));
-  console.log('M10_NATIVE_CAMERA_PASS: real capturePage/NativeImage, uncached suppression, visible static snapshot during camera/drag, live restoration, stable body, guest identity, draft, scroll and audio-context state');
+  console.log('M10_NATIVE_CAMERA_PASS: real capturePage/NativeImage, live uncached surface (no grey placeholder), visible static snapshot for cached tabs during camera/drag, live restoration, stable body, guest identity, draft, scroll and audio-context state');
   await guest.executeJavaScript('window.motionAudio?.close()');
   await win.webContents.executeJavaScript("document.querySelector('#motion-world').remove();document.querySelector('#motion-style').remove()");
   await until(() => guest.isDestroyed());

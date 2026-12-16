@@ -164,7 +164,7 @@
 
   /* Canvas chat: monochrome neutral tokens only. */
   .chat-dock { position: absolute; bottom: 16px; right: 16px; z-index: 30; width: 320px; max-width: calc(100% - 32px); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-  .chat-panel { @apply border border-line rounded-lg shadow-sm; padding: 12px; background: var(--chat-panel-bg); min-width: 0; }
+  .chat-panel { padding: 12px; min-width: 0; }
   /* Closed/unfocused: keep the frame's footprint but drop its surface. */
   .chat-panel-idle { @apply border-transparent shadow-none bg-transparent; }
   .chat-heading { @apply text-caption text-fg-muted; margin-bottom: 12px; }
@@ -184,7 +184,7 @@
   .chat-bubble-self { background: var(--chat-self-bg); color: var(--chat-self-fg); }
   .chat-msg-system { justify-content: center; }
   .chat-status { @apply inline-block px-3 py-1 rounded-full text-caption text-fg-muted bg-hover; text-align: center; overflow-wrap: anywhere; }
-  .chat-composer { @apply flex flex-col gap-2 px-3 py-2 bg-canvas border border-line rounded-lg shadow-sm transition-colors duration-150 focus-within:border-line-strong; }
+  .chat-composer { @apply flex flex-col gap-2 px-3 py-2 transition-colors duration-150; }
   .chat-input { @apply flex-1 min-w-0 bg-transparent text-small text-fg placeholder:text-fg-muted outline-none; }
   .chat-send { @apply w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-full cursor-pointer bg-hover text-fg-muted transition-colors duration-150 disabled:cursor-default; }
   .chat-send-ready { background: var(--chat-action-bg); color: var(--color-canvas); }
@@ -194,6 +194,126 @@
   .app-header { @apply sticky top-0 z-20 shrink-0 bg-canvas border-b border-line; }
   .app-header-inner { @apply flex items-center justify-between gap-4 px-6 h-14; }
   .wordmark { @apply text-body font-semibold text-fg tracking-tight; }
+
+  /* Floating HUD tooltip: compact frosted label shown on hover/focus. Rendered
+     position:fixed (outside any scroll container) and placed via inline top/left
+     from the anchor icon's rect, so it never adds overflow to a menu. */
+  .app-tooltip {
+    position: fixed;
+    z-index: 60;
+    display: block;
+    width: max-content;
+    max-width: min(240px, calc(100vw - 16px));
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.65);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    color: var(--color-fg);
+    font-size: 13px;
+    line-height: 28px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.04);
+    pointer-events: none;
+  }
+
+  /* 40px HUD icon buttons: current-space icon (top-left) and Cubics/Home
+   (top-right). No background at all — just the icon; hover shifts colour only. */
+  .hud-logo-btn, .hud-space-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    cursor: pointer;
+    background: transparent;
+    color: var(--color-fg-muted);
+    transition: color 150ms ease;
+  }
+  .hud-logo-btn:hover, .hud-space-btn:hover { color: var(--color-fg); }
+  .hud-logo-btn:focus-visible, .hud-space-btn:focus-visible {
+    outline: 2px solid var(--color-accent-ring);
+    outline-offset: 2px;
+  }
+
+  /* Cubics logo mark. */
+  .app-logo {
+    display: block;
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    background-color: var(--color-accent);
+    -webkit-mask: url("/logo.png") center / contain no-repeat;
+    mask: url("/logo.png") center / contain no-repeat;
+    filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.08));
+  }
+
+  /* Brand drop shadow (same as the search bar) for bare HUD icons. */
+  .hud-shadow { filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.08)); }
+
+  /* Glassmorphism for floating chrome only (documented exception in BRAND.md):
+     the HUD search bar/tooltips and the room chat panel/composer. Radius stays
+     at 8px and the shadow at one soft layer. Idle chat drops the surface. */
+  .hud-glass,
+  .app-tooltip,
+  .chat-panel:not(.chat-panel-idle),
+  .chat-composer {
+    background: rgba(255, 255, 255, 0.6);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  /* Icon-only HUD buttons are bare: no surface, just the icon. */
+  .hud-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    color: var(--color-fg-muted);
+    cursor: pointer;
+    background: transparent;
+    transition: color 150ms ease, background-color 150ms ease;
+  }
+  /* Space icons in the HUD list and the current-space button share one
+     readable tile size, larger than the legacy rail's 24px tiles. */
+  .hud-icon .rail-tile,
+  .hud-space-btn .rail-tile {
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
+    border-radius: 8px;
+  }
+  .hud-icon .rail-tile svg,
+  .hud-space-btn .rail-tile svg { width: 18px; height: 18px; }
+  .hud-icon:hover {
+    color: var(--color-fg);
+    background: rgba(0, 0, 0, 0.06);
+  }
+  .hud-icon:focus-visible {
+    outline: 2px solid var(--color-accent-ring);
+    outline-offset: 2px;
+  }
+  .hud-icon.is-active {
+    color: var(--color-accent-ink);
+    background: rgba(0, 0, 0, 0.08);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .hud-glass, .app-tooltip, .chat-panel:not(.chat-panel-idle), .chat-composer {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      background: var(--color-canvas);
+    }
+  }
 
   /* === Sidebar rail ====================================================
      300px expanded, 72px collapsed (square 48px rows). Rows: 48px, 12px radius, 17px / 500
@@ -249,6 +369,31 @@
     background-color: var(--color-accent);
     -webkit-mask: url("/logo.png") center / contain no-repeat;
     mask: url("/logo.png") center / contain no-repeat;
+  }
+
+  /* Auth pages reuse the rail's wordmark and logo mark. */
+  .auth-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+  }
+  .auth-logo {
+    display: block;
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    background-color: var(--color-accent);
+    -webkit-mask: url("/logo.png") center / contain no-repeat;
+    mask: url("/logo.png") center / contain no-repeat;
+  }
+  .auth-wordmark {
+    color: var(--color-fg-strong);
+    font-family: var(--font-geist), system-ui, sans-serif;
+    font-size: 24px;
+    line-height: 1;
+    font-weight: 700;
+    letter-spacing: -0.02em;
   }
 
   .rail-card {
@@ -477,13 +622,13 @@
     border-radius: 8px;
     background: var(--color-hover);
     color: #4b4b4b;
-    box-shadow: inset 0 0 0 1px var(--rail-line);
+    box-shadow: inset 0 0 0 1px var(--rail-line), 0 4px 12px rgba(0, 0, 0, 0.08);
     font-size: 13px;
     line-height: 1;
     font-weight: 600;
   }
   .rail-tile svg { width: 14px; height: 14px; }
-  .rail-tile-photo { background: var(--rail-bg); box-shadow: none; }
+  .rail-tile-photo { background: var(--rail-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); }
   .rail-tile-photo img { width: 100%; height: 100%; border-radius: 8px; object-fit: cover; }
   /* "Join space": bare outline icon, same line style as the other rail icons */
   .rail-tile-bare { background: none; box-shadow: none; color: var(--rail-fg-muted); }
@@ -595,6 +740,10 @@
   .settings-placeholder-icon svg { width: 22px; height: 22px; }
   .settings-placeholder .badge { gap: 6px; }
 
+  .settings-panel-loading { display: flex; flex: 1; align-items: center; justify-content: center; }
+  .settings-signed-out { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .settings-signed-out-actions { @apply border-t border-line; display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding: 20px 32px; }
+
   @media (max-width: 640px) {
     .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
     .settings-sidebar { border-right: 0; border-bottom: 1px solid var(--color-line); padding: 20px 12px 12px; overflow: hidden; }
@@ -607,6 +756,7 @@
     .settings-section-header { padding: 20px 24px; }
     .settings-fields { padding: 0 24px; }
     .settings-actions { padding: 16px 24px; }
+    .settings-signed-out-actions { padding: 16px 24px; }
     .settings-save-status { font-size: 12px; }
     .settings-close { top: 16px; right: 16px; }
   }
@@ -626,6 +776,10 @@
   .react-rnd.dragging iframe,
   .react-rnd.dragging webview,
   .react-rnd.dragging video { visibility: hidden; pointer-events: none; }
+  /* An uncached Personal tab has no snapshot to show, so keep its content
+     visible while dragging instead of leaving an empty/grey body. */
+  .react-rnd.dragging [data-camera-guest="true"]:not([data-camera-preview="true"]) webview,
+  .react-rnd.dragging [data-camera-guest="true"][data-preview-stale="true"] webview { visibility: visible; }
   .canvas-interactive iframe,
   .canvas-interactive webview,
   .canvas-interactive video { pointer-events: none !important; }
@@ -661,14 +815,13 @@
     @apply flex items-center gap-2 px-3 py-1.5 shrink-0 min-h-[34px] select-none z-[2]
       bg-surface border-b border-line cursor-grab active:cursor-grabbing;
   }
-  .camera-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: 0; pointer-events: none; }
-  .camera-preview-fallback { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: var(--color-surface); color: var(--color-fg-muted); }
-  [data-preview-dragging="true"][data-camera-guest="true"] webview,
-  [data-camera-moving="true"] [data-camera-guest="true"] webview { display: none !important; pointer-events: none; }
-  [data-preview-dragging="true"][data-camera-guest="true"]:not([data-camera-preview="true"]) .camera-preview-fallback,
-  [data-camera-moving="true"] [data-camera-guest="true"]:not([data-camera-preview="true"]) .camera-preview-fallback { display: flex; }
-  [data-preview-dragging="true"][data-camera-preview="true"] .camera-preview,
-  [data-camera-moving="true"] [data-camera-preview="true"] .camera-preview { opacity: 1; }
+  .camera-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top left; opacity: 0; pointer-events: none; }
+  /* Suppress only guests that actually have a snapshot. A tab without one keeps
+     its live surface during motion (content, never a grey placeholder). */
+  [data-preview-dragging="true"][data-camera-guest="true"][data-camera-preview="true"]:not([data-preview-stale="true"]) webview,
+  [data-camera-moving="true"] [data-camera-guest="true"][data-camera-preview="true"]:not([data-preview-stale="true"]) webview { display: none !important; pointer-events: none; }
+  [data-preview-dragging="true"][data-camera-preview="true"]:not([data-preview-stale="true"]) .camera-preview,
+  [data-camera-moving="true"] [data-camera-preview="true"]:not([data-preview-stale="true"]) .camera-preview { opacity: 1; }
   .widget-card-body { @apply flex-1 relative min-h-0 overflow-hidden; }
   .widget-drag-placeholder {
     @apply hidden w-full h-full bg-surface items-center justify-center;

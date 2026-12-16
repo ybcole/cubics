@@ -26,7 +26,12 @@ export default function SsoCallbackPage() {
           </Link>
         </p>
       ) : null}
-      <AuthenticateWithRedirectCallback />
+      <AuthenticateWithRedirectCallback
+        signInFallbackRedirectUrl="/"
+        signUpFallbackRedirectUrl="/"
+        signInForceRedirectUrl="/"
+        signUpForceRedirectUrl="/"
+      />
     </div>
   );
 }

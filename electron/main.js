@@ -9,6 +9,10 @@ const { scopeDigest } = require("./personal-navigation-vault.cjs");
 const { createRecoveryBundle, openRecoveryBundle } = require("./personal-navigation-recovery.cjs");
 const { getOrCreateBrowserDeviceId, browserProfileDescriptor } = require("./browser-profile.cjs");
 const { PersonalNavigationVault, protectedVaultAvailable } = require("./personal-navigation-vault.cjs");
+
+// Device-local guest scope. It never represents a Clerk account and never
+// authorizes cloud requests; only the trusted host renderer can request it.
+const LOCAL_GUEST_ID = "local";
 const { normalizedAppOrigin, isAppUrl, isAuthUrl } = require("./app-origin.cjs");
 const { safeExternalUrl, safeGuestUrl, isAllowedGuestPartition,
   isTrustedRenderer, nativePermissionAllowedRequest, safeWindowTarget,
@@ -72,10 +76,16 @@ function devicePersonalVault() {
   return personalVault;
 }
 async function authorizedPersonalScope(roomId, widgetId, expectedUserId) {
-  const userId = await verifyBrowserAccount(expectedUserId);
   if (typeof roomId !== "string" || !/^[a-zA-Z0-9_-]{3,128}$/.test(roomId) ||
       typeof widgetId !== "string" || !/^[a-zA-Z0-9_-]{3,128}$/.test(widgetId))
     throw new Error("Invalid Personal navigation scope");
+  if (expectedUserId === LOCAL_GUEST_ID) {
+    // Device-local canvas: encrypted URL storage stays on this machine; there
+    // is no cloud record or cloud cleanup capability to authorize.
+    return { scope: { roomId, widgetId, userId: LOCAL_GUEST_ID },
+      legacyUrl: "about:blank", cloudCleanupEnabled: false };
+  }
+  const userId = await verifyBrowserAccount(expectedUserId);
   const endpoint = new URL(
     "/api/spaces/" + encodeURIComponent(roomId) + "/widgets/" +
     encodeURIComponent(widgetId) + "/personal-vault", appOrigin
@@ -364,6 +374,7 @@ function createWindow(url) {
     title: "Cubics",
     backgroundColor: "#ffffff",
     autoHideMenuBar: true,
+    fullscreenable: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       webviewTag: true,
@@ -375,6 +386,16 @@ function createWindow(url) {
       spellcheck: false,
     },
   });
+
+  // Tell the renderer when the platform itself leaves fullscreen so the
+  // Maximize control can reset. (macOS simple fullscreen does not emit these.)
+  const sendFullscreenState = (on) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("cubics:fullscreen-changed", on);
+    }
+  };
+  mainWindow.on("enter-full-screen", () => sendFullscreenState(true));
+  mainWindow.on("leave-full-screen", () => sendFullscreenState(false));
 
   // A remote widget must never choose a privileged preload, default browser
   // session, Node integration or a popup allowed by the webview tag.
@@ -401,6 +422,12 @@ function createWindow(url) {
       return;
     }
     approvedGuestIds.add(guest.id);
+    // A click inside a guest never reaches the host DOM; report the focused
+    // guest so the renderer can raise that tab to the front.
+    guest.on("focus", () => {
+      const host = guest.hostWebContents;
+      if (host && !host.isDestroyed()) host.send("cubics:guest-focus", guest.id);
+    });
     const hostId = guest.hostWebContents?.id;
     const remember = () => {
       try {
@@ -520,7 +547,8 @@ ipcMain.handle("cubics:notify-browser-auth-change", (event, previousUserId, next
 ipcMain.handle("cubics:get-browser-partition", (event, kind, widgetId, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
   const issue = async () => {
-    const verifiedId = await verifyBrowserAccount(expectedUserId);
+    const verifiedId = expectedUserId === LOCAL_GUEST_ID
+      ? LOCAL_GUEST_ID : await verifyBrowserAccount(expectedUserId);
     const partition = partitionForVerifiedAccount(verifiedId, kind, widgetId);
     issuedGuestPartitions.add(partition);
     return partition;
@@ -531,7 +559,7 @@ ipcMain.handle("cubics:get-browser-partition", (event, kind, widgetId, expectedU
 ipcMain.handle("cubics:personal-vault-status", (event, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
   return serializeBrowserTask(async () => {
-    await verifyBrowserAccount(expectedUserId);
+    if (expectedUserId !== LOCAL_GUEST_ID) await verifyBrowserAccount(expectedUserId);
     return { available: await protectedVaultAvailable(safeStorage) };
   });
 });
@@ -706,7 +734,8 @@ ipcMain.handle("cubics:personal-vault-scrub-cloud", (event, roomId, widgetId, ex
 ipcMain.handle("cubics:get-browser-profile-info", (event, kind, widgetId, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
   return serializeBrowserTask(async () => {
-    const userId = await verifyBrowserAccount(expectedUserId);
+    const userId = expectedUserId === LOCAL_GUEST_ID
+      ? LOCAL_GUEST_ID : await verifyBrowserAccount(expectedUserId);
     const partition = partitionForVerifiedAccount(userId, kind, widgetId);
     if (!issuedGuestPartitions.has(partition)) throw new Error("Browser profile not authorized");
     return verifiedBrowserProfile(userId, kind, widgetId);
@@ -716,7 +745,8 @@ ipcMain.handle("cubics:get-browser-profile-info", (event, kind, widgetId, expect
 ipcMain.handle("cubics:export-browser-profile-info", (event, kind, widgetId, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
   return serializeBrowserTask(async () => {
-    const userId = await verifyBrowserAccount(expectedUserId);
+    const userId = expectedUserId === LOCAL_GUEST_ID
+      ? LOCAL_GUEST_ID : await verifyBrowserAccount(expectedUserId);
     const partition = partitionForVerifiedAccount(userId, kind, widgetId);
     if (!issuedGuestPartitions.has(partition)) throw new Error("Browser profile not authorized");
     const record = verifiedBrowserProfile(userId, kind, widgetId);
@@ -728,7 +758,7 @@ ipcMain.handle("cubics:export-browser-profile-info", (event, kind, widgetId, exp
     });
     if (canceled || !filePath) return { exported: false };
     // The dialog can outlive an auth session. Check again before writing.
-    if (await verifyBrowserAccount(expectedUserId) !== userId ||
+    if ((expectedUserId !== LOCAL_GUEST_ID && await verifyBrowserAccount(expectedUserId) !== userId) ||
         !issuedGuestPartitions.has(partition)) throw new Error("Browser profile changed during export");
     // No cookie, cache, site history, full partition, login or user identifier
     // is serialized. Avoid overwriting an existing user file without consent.
@@ -747,7 +777,8 @@ ipcMain.handle("cubics:clear-browser-data", (event, kind, widgetId, expectedUser
     // Never clear a renderer-selected session: verify the authenticated Clerk
     // account, derive its partition in main, and require a previously issued
     // local capability.
-    const userId = await verifyBrowserAccount(expectedUserId);
+    const userId = expectedUserId === LOCAL_GUEST_ID
+      ? LOCAL_GUEST_ID : await verifyBrowserAccount(expectedUserId);
     const partition = partitionForVerifiedAccount(userId, kind, widgetId);
     if (!issuedGuestPartitions.has(partition)) throw new Error("Browser profile not authorized");
     const detail = kind === "personal" ? "All Personal tabs for this Cubics account on this device" :
@@ -759,7 +790,7 @@ ipcMain.handle("cubics:clear-browser-data", (event, kind, widgetId, expectedUser
     }
     // Confirm again after user interaction; an account may have changed
     // while the native confirmation dialog was on screen.
-    if (await verifyBrowserAccount(expectedUserId) !== userId ||
+    if ((expectedUserId !== LOCAL_GUEST_ID && await verifyBrowserAccount(expectedUserId) !== userId) ||
         !issuedGuestPartitions.has(partition)) {
       throw new Error("Browser account changed before data clear");
     }
@@ -783,6 +814,25 @@ ipcMain.handle("cubics:clear-browser-data", (event, kind, widgetId, expectedUser
     return { cleared: true };
   };
   return serializeBrowserTask(clear);
+});
+
+ipcMain.handle("cubics:set-fullscreen", (event, on) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  if (typeof on !== "boolean") throw new Error("Invalid fullscreen state");
+  if (!mainWindow || mainWindow.isDestroyed()) return { fullscreen: false };
+  // Presentation only: one tab gets the whole display. No data, cookies, guests
+  // or account state are touched, and guest webviews cannot reach this channel.
+  // Use the standard native fullscreen transition only: on notched Macs it keeps
+  // the window content inside the safe area (so the tab header is never hidden
+  // behind the camera/menu bar), and never runs alongside an HTML-fullscreen
+  // fallback, which crashed the window when both transitions raced.
+  try {
+    mainWindow.setFullScreen(on);
+  } catch (error) {
+    console.warn("[cubics] fullscreen transition failed:", error?.message || error);
+    return { fullscreen: false };
+  }
+  return { fullscreen: on };
 });
 
 ipcMain.handle("cubics:suggest", async (event, query) => {
@@ -862,7 +912,15 @@ if (!gotLock) {
       setupSession();
       // Development uses a local Next server. Distribution uses a remote
       // HTTPS site and never starts a privileged local server.
-      if (isDev) await waitForServer(appOrigin);
+      if (isDev) {
+        await waitForServer(appOrigin);
+        // Warm the server redirect and canvas route while the window boots.
+        // Next dev compiles routes on first request, so this overlaps that work
+        // with window creation instead of adding it to the visible load.
+        void session.defaultSession.fetch(appOrigin + "/", {
+          credentials: "include", cache: "no-store",
+        }).catch(() => {});
+      }
       createWindow(appOrigin);
     } catch (error) {
       console.error("[cubics] Secure startup failed:", error.message);

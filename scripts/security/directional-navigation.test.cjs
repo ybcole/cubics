@@ -156,7 +156,7 @@ test('M10.01 exact centering at fractional zoom, viewport sizes and world edges 
 });
 
 test('M10.02 integration keeps frame writes local and cancels camera ownership on competing gestures', () => {
-  const page = fs.readFileSync(path.resolve(__dirname, '../../src/app/spaces/[id]/page.tsx'), 'utf8');
+  const page = fs.readFileSync(path.resolve(__dirname, '../../src/components/SpaceCanvasPage.tsx'), 'utf8');
   const frames = page.slice(page.indexOf('const motion = createWindowCameraMotion'), page.indexOf('cameraMotionRef.current = motion'));
   assert.doesNotMatch(frames, /setWidgets|_setZoom|setZOrder|fetch\(|\.emit\(|localStorage|clientWidth|getBoundingClientRect/);
   assert.match(frames, /applyCamera\(\)/);
@@ -207,7 +207,7 @@ test('M10.02 real browser adapter preserves Window and Performance receivers and
 
 test('M12.06 focusing the canvas does not draw a viewport-sized selection outline', () => {
   const css = fs.readFileSync(path.resolve(__dirname, '../../src/app/globals.css'), 'utf8');
-  const page = fs.readFileSync(path.resolve(__dirname, '../../src/app/spaces/[id]/page.tsx'), 'utf8');
+  const page = fs.readFileSync(path.resolve(__dirname, '../../src/components/SpaceCanvasPage.tsx'), 'utf8');
   assert.match(css, /\.canvas-backdrop:focus\s*\{[^}]*outline: none;[^}]*box-shadow: none;/);
   assert.match(page, /createWindowCameraMotion\(window,/);
   assert.doesNotMatch(page, /request: requestAnimationFrame|cancel: cancelAnimationFrame/);

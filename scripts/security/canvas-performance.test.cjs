@@ -116,7 +116,7 @@ test('M11.04 stream visibility uses one observer and publishes only latest ratio
 
 test('M10/M11 integration avoids eager browser grants, O(n²) rendering and guest destruction', () => {
   const read=file=>fs.readFileSync(path.resolve(__dirname,'../../',file),'utf8');
-  const page=read('src/app/spaces/[id]/page.tsx'),personal=read('src/components/PersonalTabView.tsx'),partition=read('src/lib/browser/useGuestPartition.ts');
+  const page=read('src/components/SpaceCanvasPage.tsx'),personal=read('src/components/PersonalTabView.tsx'),partition=read('src/lib/browser/useGuestPartition.ts');
   assert.match(page,/const widgetElements = useMemo/);assert.doesNotMatch(page,/zOrder\.indexOf/);
   assert.match(page,/gestures\.pointer/);assert.match(page,/gestures\.endPan/);
   const camera=page.slice(page.indexOf('const setCamera ='),page.indexOf('const cameraMotionRef ='));
@@ -153,10 +153,10 @@ test('M11.02 actual room page reuses widget elements across chat and pan UI rend
     if(name.endsWith('/latest-frame'))return{createLatestFrame:()=>({cancel(){},flush(){},push(){}})};
     return new Proxy({__esModule:true,default:dummy},{get:(target,key)=>target[key]??dummy});
   };
-  const source=fs.readFileSync(path.resolve(__dirname,'../../src/app/spaces/[id]/page.tsx'),'utf8');
+  const source=fs.readFileSync(path.resolve(__dirname,'../../src/components/SpaceCanvasPage.tsx'),'utf8');
   const context={exports:{},require:requireMock,performance,console,process:{env:{NODE_ENV:"test"}}};
   vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,context);
-  const render=()=>{cursor=0;stateOrdinal=0;return context.exports.default();};
+  const render=()=>{cursor=0;stateOrdinal=0;return context.exports.default({roomId:"room"});};
   render();
   setters[0](Array.from({length:100},(_,i)=>({id:String(i),roomId:'room',createdBy:'owner',x:i*900,y:0,w:800,h:600,type:'iframe'})));
   render();assert.equal(creations,100);
@@ -195,7 +195,7 @@ test('M11.04 deferred partition hook performs no eager IPC and still honors acco
 });
 
 test('M10.04 actual sidebar-reflow callback preserves the pan anchor instead of snapping back', () => {
-  const page=fs.readFileSync(path.resolve(__dirname,'../../src/app/spaces/[id]/page.tsx'),'utf8');
+  const page=fs.readFileSync(path.resolve(__dirname,'../../src/components/SpaceCanvasPage.tsx'),'utf8');
   const body=page.match(/const ro = new ResizeObserver\(\(\) => \{([\s\S]*?)\n    \}\);/)[1];
   let left=300,top=0;
   const context={ enabled:true,lastLeft:300,lastTop:0,

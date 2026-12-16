@@ -39,6 +39,13 @@
       "access": "Provider-signed LiveKit webhook body+JWT verified before accepting event; rechecks room/widget membership and forcibly disconnects an unauthorized join (no raw Clerk identity sent to SFU)"
     },
     {
+      "file": "src/app/api/spaces/[id]/bootstrap/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "access": "Authenticated room owner/member; single no-store first-paint payload of room fields, member display fields and viewer-redacted widgets; non-member receives 404"
+    },
+    {
       "file": "src/app/api/spaces/[id]/members/route.ts",
       "methods": [
         "GET",
@@ -316,7 +323,7 @@
   "ipc": [
     {
       "event": "cubics:clear-browser-data",
-      "permission": "Top-level authenticated app renderer; confirmed by native dialog, re-verified Clerk identity, previously issued device-local profile only; destroy owning guests before clearData",
+      "permission": "Top-level trusted app renderer; cloud re-verifies Clerk identity, local guest mode uses the device-local local scope; confirmed by native dialog; previously issued device-local profile only; destroy owning guests before clearData",
       "current": "Main-only per-partition Chromium browsing-data clear; no defaultSession/account-wide Electron profile purge"
     },
     {
@@ -326,7 +333,7 @@
     },
     {
       "event": "cubics:get-browser-partition",
-      "permission": "Top-level authenticated renderer only; main verifies Clerk identity via cookie-bound /v1/identity and issues scoped account-owned partition",
+      "permission": "Top-level trusted renderer only; cloud verifies Clerk via cookie-bound /v1/identity; signed-out local mode issues a device-local local partition with no cloud identity",
       "current": "Main-issued account-scoped allowlist; account-switch destroys previous guests without erasing cookies"
     },
     {
@@ -366,7 +373,7 @@
     },
     {
       "event": "cubics:personal-vault-read",
-      "permission": "Trusted top-level renderer, verified Clerk account, server-authorized widget owner and type; local encrypted record only; fallback import from owner-only legacy URL",
+      "permission": "Trusted top-level renderer; cloud verifies Clerk account/owner and type; local guest mode uses the device-local local scope with no cloud lookup; local encrypted record only; fallback import only in cloud mode",
       "current": "Returns verified local navigation URL to owner; never deletes legacy cloud field"
     },
     {
@@ -376,18 +383,23 @@
     },
     {
       "event": "cubics:personal-vault-status",
-      "permission": "Trusted top-level Electron renderer, live Clerk account check, reports only secure OS encryption availability",
+      "permission": "Trusted top-level Electron renderer; cloud performs a live Clerk check, local guest mode uses the device-local local scope; reports only secure OS encryption availability",
       "current": "Fail-closed for unavailable keychain and Linux basic_text"
     },
     {
       "event": "cubics:personal-vault-write",
-      "permission": "Trusted top-level renderer, verified Clerk account and owner-only widget API; HTTPS URL validation; encrypted atomic device-local write",
+      "permission": "Trusted top-level renderer; cloud verifies Clerk account/owner-only widget API, local guest mode uses the device-local local scope; HTTPS URL validation; encrypted atomic device-local write",
       "current": "Read-after-write verified encrypted navigation only, never cloud URL update"
     },
     {
       "event": "cubics:tab-media-source-id",
       "permission": "Validated calling app window owning webContents; explicit Live/Shared capture authorization",
       "current": "Checks hostWebContents === event.sender; target permission hardening needed"
+    },
+    {
+      "event": "cubics:set-fullscreen",
+      "permission": "Top-level trusted app renderer only; boolean window presentation request; guests and subframes rejected by sender/frame validation",
+      "current": "Puts the Cubics window into OS fullscreen for one maximized tab; no data, cookie, guest, partition or account state is read or changed"
     },
     {
       "event": "cubics:suggest",
@@ -463,6 +475,15 @@
         "chat"
       ],
       "storage": "authenticated cloud / authorized local cache"
+    },
+    {
+      "class": "local guest canvas",
+      "examples": [
+        "local Home and local widget titles/geometry",
+        "camera view",
+        "encrypted local Personal destination vault"
+      ],
+      "storage": "this device only (localStorage and OS-protected vault); no cloud copy, sync or account identity"
     },
     {
       "class": "personal",

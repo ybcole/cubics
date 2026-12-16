@@ -17,8 +17,10 @@
 | [ADR-0012](0012-local-motion-previews.md) | Implemented in source; native acceptance pending | Bounded local Personal-tab previews; presentation refined by ADR-0013 | M05, M10–M11, M21 |
 | [ADR-0011](0011-address-bar-autosuggest.md) | Implemented in source; live-provider acceptance pending | Main-process address suggestions with Google/DDG failover and local-only URL input | M04.04, M05.08 |
 
-| [ADR-0013](0013-heavy-site-motion-isolation.md) | Implemented; native fixtures verified, device acceptance pending | Suppress all Personal guest surfaces during motion, including uncached/loading tabs | M05, M10–M11, M21 |
+| [ADR-0013](0013-heavy-site-motion-isolation.md) | Implemented; uncached suppression superseded by ADR-0014 | Suppress cached Personal guest surfaces during motion | M05, M10–M11, M21 |
 
-| [ADR-0014](0014-static-personal-tab-motion.md) | Implemented; native overlay fixtures verified, device acceptance pending | Retain bounded adaptive-resolution snapshots and display them during widget dragging | M05, M10–M11 |
+| [ADR-0014](0014-static-personal-tab-motion.md) | Implemented; native overlay fixtures updated, device acceptance pending | Retain sharp bounded snapshots; cached tabs use them during motion, uncached tabs stay live (no grey placeholder) | M05, M10–M11 |
+| [ADR-0016](0016-local-first-guest-canvas.md) | Implemented; native device acceptance pending | Home lands for signed-out visitors on a device-local canvas; cloud and Personal authorization stay explicit; Settings offers sign-in only when signed out | M01, M02, M04, M05, M11, M15 |
+| [ADR-0017](0017-database-efficiency-and-connection-baseline.md) | FK indexes applied + verified 2026-12-16; pooling in source; RLS + re-baseline gated | FK indexes, transaction-pooler connection baseline, single Supabase migration authority | M02, M13 |
 
 **Status definitions:** Proposed (not approved) / Accepted as target (design decision only) / Implemented / Verified / Superseded. Individual ADRs carry their own dates and versions. M00 scope/governance approval is recorded for 2026-11-08; later runtime/security/release sign-off remains separate. Future ADRs use the next unused number and name the superseded record rather than silently altering history.

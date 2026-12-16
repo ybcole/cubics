@@ -48,11 +48,16 @@ interface AddressFieldProps {
   editable?: boolean;
   placeholder?: string;
   floating?: boolean;
+  /** Slim top app-header search bar variant (persistent, never auto-focuses). */
+  header?: boolean;
+  /** Optional DOM id so the canvas Enter shortcut can focus this field. */
+  inputId?: string;
 }
 
 /** Shared address/search behavior for tab chrome and canvas search (M12.06). */
 export default function AddressField({ url, onNavigate, onReload, canReload = true,
-  editable = true, placeholder = "Search or enter URL", floating = false }: AddressFieldProps) {
+  editable = true, placeholder = "Search or enter URL", floating = false,
+  header = false, inputId }: AddressFieldProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(url);
@@ -61,14 +66,16 @@ export default function AddressField({ url, onNavigate, onReload, canReload = tr
   const typedRef = useRef(false);
   const requestRef = useRef(0);
   const listId = useId();
+  // Floating modal and the persistent header bar both keep their own draft text.
+  const inlineField = floating || header;
 
   useEffect(() => {
     if (floating) inputRef.current?.focus();
   }, [floating]);
 
   useEffect(() => {
-    if (!editing && !floating) setDraft(url);
-  }, [url, editing, floating]);
+    if (!editing && !inlineField) setDraft(url);
+  }, [url, editing, inlineField]);
 
   // 200ms debounce. Stale answers are dropped; failures stay silent.
   useEffect(() => {
@@ -115,10 +122,12 @@ export default function AddressField({ url, onNavigate, onReload, canReload = tr
     if (URL_INPUT_RE.test(raw)) {
       const next = normalizeAddress(raw);
       if (next) onNavigate(next);
+      if (header) setDraft("");
       inputRef.current?.blur();
       return;
     }
     if (raw) onNavigate(SEARCH_RESULTS_URL + encodeURIComponent(raw));
+    if (header) setDraft("");
     inputRef.current?.blur();
   };
 
@@ -135,18 +144,20 @@ export default function AddressField({ url, onNavigate, onReload, canReload = tr
       setDraft(suggestion.url);
       onNavigate?.(suggestion.url);
     }
+    if (header) setDraft("");
     inputRef.current?.blur();
   };
 
   return (
-        <form className={floating ? "relative min-w-0" : "relative min-w-0 flex-1 max-w-[60%] flex items-center"} onSubmit={e => {
+        <form className={header ? "relative min-w-0 w-full" : floating ? "relative min-w-0" : "relative min-w-0 flex-1 max-w-[60%] flex items-center"} onSubmit={e => {
         e.preventDefault();
         submit();
       }}>
         {floating && <Search className="absolute left-4 top-4 w-5 h-5 text-fg-muted pointer-events-none" />}
-        <input ref={inputRef} type="text" inputMode="url" autoComplete="off"
+        {header && <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-fg-subtle pointer-events-none" />}
+        <input ref={inputRef} id={inputId} type="text" inputMode="url" autoComplete="off"
           autoCapitalize="off" spellCheck={false}
-          value={editing || floating ? draft : siteLabel(url)}
+          value={editing || inlineField ? draft : siteLabel(url)}
           role="combobox" aria-autocomplete="list"
           aria-expanded={suggestions.length > 0}
           aria-controls={suggestions.length > 0 ? listId : undefined}
@@ -155,7 +166,7 @@ export default function AddressField({ url, onNavigate, onReload, canReload = tr
             typedRef.current = false;
             setSuggestions([]);
             setActiveSuggestion(-1);
-            if (!floating) setDraft(url === "about:blank" ? "" : url);
+            if (!inlineField) setDraft(url === "about:blank" ? "" : url);
             setEditing(true);
           }}
           onBlur={() => {
@@ -163,7 +174,7 @@ export default function AddressField({ url, onNavigate, onReload, canReload = tr
             setSuggestions([]);
             setActiveSuggestion(-1);
             setEditing(false);
-            if (!floating) setDraft(url);
+            if (!inlineField) setDraft(url);
           }}
           onChange={e => { typedRef.current = true; setDraft(e.target.value); }}
           onKeyDown={e => {
@@ -195,12 +206,14 @@ export default function AddressField({ url, onNavigate, onReload, canReload = tr
           readOnly={!editable}
           placeholder={placeholder}
           aria-label="Tab URL or search"
-          className={floating ? "input-base w-full !py-4 !pl-12 !pr-32" : `tab-control w-full min-w-0 h-7 rounded-md border border-line bg-canvas text-small text-fg
+          className={header ? "input-base input-sm w-full !pl-9 !pr-3 hud-glass"
+            : floating ? "input-base w-full !py-4 !pl-12 !pr-32"
+            : `tab-control w-full min-w-0 h-7 rounded-md border border-line bg-canvas text-small text-fg
             outline-none focus:border-line-strong focus:ring-1 focus:ring-line-strong
             pl-2 pr-8 select-text truncate transition-colors ${editing ? "text-left" : "text-center"}
             ${editable ? "cursor-text" : "cursor-default"}`}
         />
-        {floating ? <button type="submit" className="btn btn-primary btn-sm absolute right-3 top-3" disabled={!draft.trim()}>Search</button> : <button type="button" disabled={!canReload} onClick={onReload} onMouseDown={e => e.preventDefault()}
+        {header ? null : floating ? <button type="submit" className="btn btn-primary btn-sm absolute right-3 top-3" disabled={!draft.trim()}>Search</button> : <button type="button" disabled={!canReload} onClick={onReload} onMouseDown={e => e.preventDefault()}
           className="btn-icon-sm tab-control absolute right-1 top-1/2 -translate-y-1/2"
           title="Reload" aria-label="Reload">
           <RotateCw className="w-3.5 h-3.5" />

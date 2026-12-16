@@ -2,14 +2,16 @@
 
 import { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
+import { createLocalSpace, updateLocalSpace } from "@/lib/local/space-store";
 
 interface CreateSpaceDialogProps {
   open: boolean;
   onClose: () => void;
   onCreate: (roomId: string) => void;
+  localMode?: boolean;
 }
 
-export function CreateSpaceDialog({ open, onClose, onCreate }: CreateSpaceDialogProps) {
+export function CreateSpaceDialog({ open, onClose, onCreate, localMode = false }: CreateSpaceDialogProps) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [avatar, setAvatar] = useState<string | null>(null);
@@ -29,6 +31,13 @@ export function CreateSpaceDialog({ open, onClose, onCreate }: CreateSpaceDialog
     setLoading(true);
     setError(null);
     try {
+      if (localMode) {
+        const room = createLocalSpace(name);
+        updateLocalSpace(room.id, { description, avatar });
+        onClose();
+        onCreate(room.id);
+        return;
+      }
       const response = await fetch("/api/spaces", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -109,7 +118,7 @@ export function CreateSpaceDialog({ open, onClose, onCreate }: CreateSpaceDialog
             className="input-base w-full"
           />
         </div>
-        <p className="field-hint">Rooms are private. Share the room code to invite others.</p>
+        <p className="field-hint">{localMode ? "This space stays on this device." : "Rooms are private. Share the room code to invite others."}</p>
       </form>
     </Modal>
   );

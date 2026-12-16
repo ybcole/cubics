@@ -20,6 +20,7 @@ export function createPreviewMotion(clock: MotionClock, initial: Pose, active: (
   };
   return {
     begin,
+    get active() { return moving; },
     sample(pose: Pose, extent: number) {
       const distance = Math.hypot(pose.x - previous.x, pose.y - previous.y) + Math.abs(Math.log(pose.zoom / previous.zoom)) * extent / 2;
       previous = pose;

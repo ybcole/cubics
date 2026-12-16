@@ -34,7 +34,7 @@ test("Safari tab toolbar has close, maximize, back, forward, centered hostname a
 test("Personal, Live and Shared use ONE Safari header and keep drag cancellation", () => {
   const personal = read("src/components/PersonalTabView.tsx");
   const streamed = read("src/components/StreamedTabView.tsx");
-  const canvas = read("src/app/spaces/[id]/page.tsx");
+  const canvas = read("src/components/SpaceCanvasPage.tsx");
   assert.match(personal, /<SafariTabBar/);
   assert.match(streamed, /<SafariTabBar/);
   assert.equal((streamed.match(/<SafariTabBar/g) || []).length, 1);

@@ -92,9 +92,9 @@ test('M10/M11 real page zoom stays render-free per frame and synchronizes scale 
  };
  const context={exports:{},require:requireMock,process:{env:{NODE_ENV:"test"}},window:win,performance:{now:()=>time},setTimeout:()=>++sequence,clearTimeout(){},
   Event:class{},ResizeObserver:class{observe(){}disconnect(){}}};
- const source=fs.readFileSync(path.resolve(__dirname,'../../src/app/spaces/[id]/page.tsx'),'utf8');
+ const source=fs.readFileSync(path.resolve(__dirname,'../../src/components/SpaceCanvasPage.tsx'),'utf8');
  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,context);
- const render=()=>{cursor=0;ordinal=0;return context.exports.default();};
+ const render=()=>{cursor=0;ordinal=0;return context.exports.default({roomId:"room"});};
  const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;const children=node.props?.children;for(const child of(Array.isArray(children)?children:[children])){
   if(Array.isArray(child)){for(const item of child){const found=find(item,predicate);if(found)return found;}}else{const found=find(child,predicate);if(found)return found;}
  }return null;};

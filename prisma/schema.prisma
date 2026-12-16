@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model User {
@@ -33,6 +34,8 @@ model Room {
   owner         User        @relation("RoomOwner", fields: [ownerId], references: [id])
   members       RoomMember[]
   widgets       Widget[]
+
+  @@index([ownerId, updatedAt])
 }
 
 model RoomMember {
@@ -45,6 +48,8 @@ model RoomMember {
   room      Room     @relation(fields: [roomId], references: [id])
 
   @@unique([userId, roomId])
+  // userId lookups are already covered by the unique composite above (leftmost).
+  @@index([roomId])
 }
 
 model Widget {
@@ -66,4 +71,7 @@ model Widget {
   room        Room      @relation(fields: [roomId], references: [id])
   createdBy   String?
   createdById User?     @relation(fields: [createdBy], references: [id])
+
+  @@index([roomId, createdAt])
+  @@index([createdBy])
 }

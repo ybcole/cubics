@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { canvasWork } from "@/lib/canvas/deferred-work";
 import { observeStreamVisibility } from "@/lib/canvas/visibility";
 import { createPreviewCoordinator, type PreparedPreview } from "@/lib/canvas/preview-cache";
@@ -18,16 +18,119 @@ export interface PreviewGuest extends HTMLElement {
 const previews = createPreviewCoordinator(canvasWork, {
   now: () => performance.now(), every: (callback, ms) => window.setInterval(callback, ms), stop: id => window.clearInterval(id),
 });
+const INSTANT_MAX_PIXELS = 1_000_000;
+const INSTANT_BUDGET_MS = 120;
+const instantHandlers = new Map<HTMLElement, (signal: AbortSignal) => Promise<boolean>>();
+let activeInstantBatch: Promise<void> | null = null;
+let activeInstantController: AbortController | null = null;
 
-export async function prepareGuestPreview(guest: PreviewGuest, signal: AbortSignal, maxPixels = 960 * 720): Promise<PreparedPreview> {
+/** Remove temporary "use the live tab for this motion" markers. */
+export function releaseInstantSnapshots() {
+  for (const element of instantHandlers.keys()) element.removeAttribute("data-preview-live");
+}
+
+/** Abort in-flight exact captures (used when a different, short motion such as
+ * WASD must not compete with native readback/encode work). */
+export function cancelExactSnapshots() {
+  activeInstantController?.abort();
+  activeInstantController = null;
+  activeInstantBatch = null;
+}
+
+/** Capture visible tabs at the instant movement begins, before any transform.
+ * Waits at most `budgetMs`; tabs that miss it keep the live surface for this
+ * motion (see data-preview-live) instead of showing an older frame. */
+export function captureVisibleSnapshots(budgetMs = INSTANT_BUDGET_MS): Promise<void> {
+  if (activeInstantBatch) return activeInstantBatch;
+  if (!instantHandlers.size) return Promise.resolve();
+  releaseInstantSnapshots();
+  const controller = new AbortController();
+  activeInstantController = controller;
+  const jobs = [...instantHandlers.values()].map(run => run(controller.signal).catch(() => false));
+  let timer = 0;
+  const deadline = new Promise<void>(resolve => {
+    timer = window.setTimeout(() => { controller.abort(); resolve(); }, budgetMs);
+  });
+  let batch: Promise<void>;
+  batch = Promise.race([Promise.all(jobs).then(() => {}), deadline]).finally(() => {
+    window.clearTimeout(timer);
+    if (activeInstantController === controller) activeInstantController = null;
+    if (activeInstantBatch === batch) activeInstantBatch = null;
+  });
+  activeInstantBatch = batch;
+  return batch;
+}
+const CAPTURE_TIMEOUT_MS = 1500;
+const CAPTURE_BACKOFF_MS = 4000;
+const ASPECT_TOLERANCE = 0.05;
+/** Bound main-thread PNG encode cost while staying much sharper than 1x. */
+const MAX_PREVIEW_PIXELS = 3_000_000;
+/** A timed-out native readback may still be running; pause new captures so they
+ * cannot overlap and compound renderer/compositor contention. */
+let captureBackoffUntil = 0;
+
+/** A guest hidden mid-readback can leave capturePage pending forever. Bound it
+ * so one stalled native readback cannot stall every later snapshot. */
+function captureWithTimeout(guest: PreviewGuest, signal: AbortSignal): Promise<NativePreviewImage> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error: Error | null, image?: NativePreviewImage) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      if (error) reject(error); else resolve(image!);
+    };
+    const onAbort = () => finish(new Error("Preview canceled"));
+    const timer = setTimeout(() => {
+      captureBackoffUntil = performance.now() + CAPTURE_BACKOFF_MS;
+      finish(new Error("Preview capture timed out"));
+    }, CAPTURE_TIMEOUT_MS);
+    if (signal.aborted) { finish(new Error("Preview canceled")); return; }
+    signal.addEventListener("abort", onAbort, { once: true });
+    guest.capturePage().then(image => finish(null, image), error => finish(error));
+  });
+}
+
+export async function prepareGuestPreview(guest: PreviewGuest, signal: AbortSignal, maxPixels = MAX_PREVIEW_PIXELS, immediate = false): Promise<PreparedPreview> {
   if (signal.aborted || !guest.isConnected) throw new Error("Guest not ready");
+  if (performance.now() < captureBackoffUntil) throw new Error("Preview backoff");
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
   if (Number.isFinite(guest.clientWidth) && Number.isFinite(guest.clientHeight) &&
       (guest.clientWidth <= 0 || guest.clientHeight <= 0 || guest.clientWidth * guest.clientHeight * dpr * dpr > 16_000_000)) {
     throw new Error("Guest too large for preview");
   }
-  const image = await guest.capturePage();
+  const layout = guest.parentElement;
+  const startWidth = layout?.clientWidth ?? guest.clientWidth;
+  const startHeight = layout?.clientHeight ?? guest.clientHeight;
+  const inputEpoch = canvasWork.epoch;
+  const image = await captureWithTimeout(guest, signal);
   if (signal.aborted || !guest.isConnected) throw new Error("Preview canceled");
+  const nativeSize = image.getSize();
+  const elementWidth = guest.clientWidth, elementHeight = guest.clientHeight;
+  const body = guest.parentElement;
+  const containerWidth = body?.clientWidth ?? elementWidth;
+  const containerHeight = body?.clientHeight ?? elementHeight;
+  if (immediate) {
+    // Exact captures deliberately run while the camera is already moving; the
+    // tab stays live (data-preview-live) until this image lands. Only a layout
+    // change (resize/reflow) invalidates the pixels, not the camera transform.
+    if (Number.isFinite(elementWidth) && elementWidth <= 0) throw new Error("Preview guest hidden");
+    if (startWidth !== (layout?.clientWidth ?? guest.clientWidth) ||
+        startHeight !== (layout?.clientHeight ?? guest.clientHeight) ||
+        guest.closest?.('[data-preview-dragging="true"]')) throw new Error("Preview geometry changed");
+  } else if (canvasWork.epoch !== inputEpoch ||
+             guest.closest?.('[data-camera-moving="true"], [data-preview-dragging="true"]')) {
+    // Motion can start while a background readback is in flight; the guest is
+    // then hidden or transformed, so stale/scaled pixels must not publish.
+    throw new Error("Preview canceled");
+  }
+  // A transformed or clipped readback can come back at a different aspect.
+  // Never publish it: the last good snapshot stays instead of a distorted one.
+  if (Number.isFinite(elementWidth) && Number.isFinite(elementHeight) && elementWidth > 0 && elementHeight > 0 &&
+      Math.abs(nativeSize.width / nativeSize.height - elementWidth / elementHeight) > ASPECT_TOLERANCE * (elementWidth / elementHeight)) {
+    throw new Error("Preview aspect changed");
+  }
   // Native readback may finish after movement restarts. Encoding and decoding
   // are a separate cancellable idle stage, not an eager promise continuation.
   return new Promise((resolve, reject) => {
@@ -39,17 +142,26 @@ export async function prepareGuestPreview(guest: PreviewGuest, signal: AbortSign
     };
     const abort = () => { signal.removeEventListener("abort", abort); canvasWork.cancel(stage); release(); reject(new Error("Preview canceled")); };
     signal.addEventListener("abort", abort, { once: true });
-    canvasWork.enqueue(stage, () => {
-      if (signal.aborted || !guest.isConnected) { abort(); return; }
+    const encode = () => {
+      // New input since readback means the captured pixels are no longer the
+      // frame the user is looking at; never spend encode time on them.
+      if (signal.aborted || !guest.isConnected || (!immediate && canvasWork.epoch !== inputEpoch)) { abort(); return; }
       try {
         if (image.isEmpty()) throw new Error("Empty preview");
-        const original = image.getSize();
+        const original = nativeSize;
         if (!original.width || !original.height) throw new Error("Invalid preview size");
-        const ratio = Math.min(1, 960 / original.width, 720 / original.height, Math.sqrt(Math.max(1, maxPixels) / (original.width * original.height)));
+        // Keep the native (DPR-scaled) capture so the snapshot is pixel-sharp
+        // at its displayed size; only shrink under the per-tab memory budget.
+        const budget = Math.min(maxPixels, MAX_PREVIEW_PIXELS);
+        const ratio = Math.min(1, Math.sqrt(Math.max(1, budget) / (original.width * original.height)));
         const width = Math.max(1, Math.floor(original.width * ratio)), height = Math.max(1, Math.floor(original.height * ratio));
         // toJPEG returns a Node Buffer, which Electron cannot construct in a
         // sandboxed page world. toDataURL returns a sandbox-safe PNG string.
-        const data = image.resize({ width, height, quality: "good" }).toDataURL();
+        // Skip resampling when the native capture already fits the budget, so
+        // a sharp snapshot is not blurred by a no-op resize pass.
+        const scaled = width === original.width && height === original.height
+          ? image : image.resize({ width, height, quality: "good" });
+        const data = scaled.toDataURL();
         const prefix = "data:image/png;base64,";
         if (!data.startsWith(prefix)) throw new Error("Invalid native preview encoding");
         const binary = atob(data.slice(prefix.length));
@@ -60,10 +172,13 @@ export async function prepareGuestPreview(guest: PreviewGuest, signal: AbortSign
         void warm.decode().then(() => {
           signal.removeEventListener("abort", abort);
           if (signal.aborted) { release(); reject(new Error("Preview canceled")); return; }
-          resolve({ url: url!, bytes: blob.size, pixels: width * height, release });
+          resolve({ url: url!, bytes: blob.size, pixels: width * height,
+            containerWidth: Number.isFinite(containerWidth) ? containerWidth : 0,
+            containerHeight: Number.isFinite(containerHeight) ? containerHeight : 0, release });
         }).catch(error => { signal.removeEventListener("abort", abort); release(); reject(error); });
       } catch (error) { signal.removeEventListener("abort", abort); release(); reject(error); }
-    }, -0.5);
+    };
+    if (immediate) encode(); else canvasWork.enqueue(stage, encode, -0.5);
   });
 }
 
@@ -71,20 +186,75 @@ export async function prepareGuestPreview(guest: PreviewGuest, signal: AbortSign
 export function useTabPreview(container: RefObject<HTMLDivElement | null>, guest: RefObject<PreviewGuest | null>,
   scope: string | null, ready: boolean): string | null {
   const [preview, setPreview] = useState<{ scope: string; url: string | null } | null>(null);
+  const capturedSize = useRef<{ width: number; height: number } | null>(null);
   useEffect(() => {
     const element = container.current, frame = guest.current;
     if (process.env.NEXT_PUBLIC_CUBICS_MOTION_PREVIEWS === "0" || !scope || !ready || !element || !frame || typeof frame.capturePage !== "function") return;
-    const record = previews.register((signal, maxPixels) => prepareGuestPreview(frame, signal, maxPixels), url => setPreview({ scope, url }));
+    capturedSize.current = null;
+    element.removeAttribute("data-preview-stale");
+    // A snapshot only describes the geometry it was captured at. If the tab
+    // was resized (or is mid-resize), never stretch/crop it into the new box:
+    // the live guest is used until a capture at the current size arrives.
+    const sizeTarget = frame.parentElement ?? element;
+    const syncStale = () => {
+      const meta = capturedSize.current;
+      const width = sizeTarget.clientWidth, height = sizeTarget.clientHeight;
+      const changed = !!meta && meta.width > 0 && meta.height > 0 && width > 0 && height > 0 &&
+        (Math.abs(width - meta.width) > Math.max(2, meta.width * 0.02) ||
+         Math.abs(height - meta.height) > Math.max(2, meta.height * 0.02));
+      if (changed) element.setAttribute("data-preview-stale", "true");
+      else element.removeAttribute("data-preview-stale");
+    };
+    const record = previews.register((signal, maxPixels, immediate) => prepareGuestPreview(frame, signal, maxPixels, immediate), image => {
+      capturedSize.current = image && image.containerWidth > 0 && image.containerHeight > 0
+        ? { width: image.containerWidth, height: image.containerHeight } : null;
+      const next = image ? { scope, url: image.url } : null;
+      setPreview(next);
+      if (image) element.removeAttribute("data-preview-live");
+      syncStale();
+    });
     const stopVisibility = observeStreamVisibility(element, visible => record.visible(visible));
+    const instant = (signal: AbortSignal) => {
+      // Read the live screen rect: IntersectionObserver delivery is deferred
+      // until after camera input, too late for an exact pre-motion capture.
+      if (element.hasAttribute("data-preview-dragging")) return Promise.resolve(false);
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.right <= 0 ||
+          rect.top >= window.innerHeight || rect.left >= window.innerWidth) return Promise.resolve(false);
+      element.setAttribute("data-preview-live", "true");
+      return record.instant(signal, INSTANT_MAX_PIXELS).then(ok => {
+        if (ok) element.removeAttribute("data-preview-live");
+        return ok;
+      });
+    };
+    instantHandlers.set(element, instant);
     const invalidate = () => record.invalidate();
     const refresh = () => record.refresh();
-    frame.addEventListener("did-start-loading", invalidate);
-    frame.addEventListener("did-navigate-in-page", invalidate);
+    // Only a committed main-frame navigation discards pixels for privacy.
+    // Subresource activity and same-document (SPA) navigation keep the last
+    // snapshot and replace it on the next idle capture, so dynamic tabs no
+    // longer flap to a grey placeholder while still trusted to the same tab.
+    frame.addEventListener("did-navigate", invalidate);
+    frame.addEventListener("did-navigate-in-page", refresh);
     frame.addEventListener("did-stop-loading", refresh);
+    // Mark the snapshot unusable the instant the geometry changes, then
+    // recapture after the layout settles.
+    let resizeTimer: number | null = null;
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      syncStale();
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => { resizeTimer = null; syncStale(); record.refresh(); }, 250);
+    });
+    resizeObserver?.observe(sizeTarget);
     return () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeObserver?.disconnect();
+      element.removeAttribute("data-preview-stale");
+      element.removeAttribute("data-preview-live");
+      instantHandlers.delete(element);
       stopVisibility(); record.dispose();
-      frame.removeEventListener("did-start-loading", invalidate);
-      frame.removeEventListener("did-navigate-in-page", invalidate);
+      frame.removeEventListener("did-navigate", invalidate);
+      frame.removeEventListener("did-navigate-in-page", refresh);
       frame.removeEventListener("did-stop-loading", refresh);
     };
   }, [scope, ready, container, guest]);
