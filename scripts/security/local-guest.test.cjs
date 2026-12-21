@@ -32,7 +32,7 @@ test("local canvas stores spaces/widgets on this device and skips cloud realtime
   assert.match(page, /patchLocalWidgets/);
   assert.match(page, /deleteLocalWidget/);
   assert.match(page, /if \(localMode \|\| !roomId \|\| !clerkUserId\) return;/);
-  assert.match(page, /Sign in to use Live or Shared tabs/);
+  assert.match(page, /Sign in to use streaming tabs/);
   // Personal destinations remain in the OS vault; local widgets store a placeholder.
   assert.match(page, /url: personal \? "about:blank" : url/);
 });

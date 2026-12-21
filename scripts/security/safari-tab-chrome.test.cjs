@@ -3,15 +3,21 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const read = p => fs.readFileSync(path.resolve(__dirname, "../../", p), "utf8");
 
-test("Safari tab toolbar has close, maximize, back, forward, centered hostname and inline reload", () => {
+test("Safari tab toolbar has close, live toggle, back, forward, centered hostname and inline reload", () => {
   const chrome = read("src/components/SafariTabBar.tsx");
   assert.match(chrome, /<AddressField/);
   const bar = chrome + read("src/components/AddressField.tsx");
   assert.match(bar, /siteLabel\(url\)/);
   assert.match(bar, /url\.hostname\.replace/);
-  assert.match(bar, /!grid-cols-\[64px_minmax\(0,1fr\)_64px\]/);
+  assert.match(bar, /!grid-cols-\[32px_minmax\(0,1fr\)_auto\]/);
   assert.match(bar, /aria-label="Close tab"/);
-  assert.match(bar, /maximized \? "Restore tab" : "Maximize tab"/);
+  // No maximize button; double-clicking the header (not a control) maximizes.
+  assert.doesNotMatch(bar, /Maximize2|Minimize2|Maximize tab|Restore tab/);
+  assert.match(bar, /onDoubleClick=/);
+  assert.match(bar, /closest\("\.tab-control"\)/);
+  // Circular live control right of the URL field (grey -> red).
+  assert.match(bar, /className=\{`live-toggle tab-control/);
+  assert.match(bar, /aria-pressed=\{live === "on"\}/);
   assert.match(bar, /aria-label="Back"/);
   assert.match(bar, /aria-label="Forward"/);
   assert.match(bar, /aria-label="Reload"/);
@@ -31,7 +37,7 @@ test("Safari tab toolbar has close, maximize, back, forward, centered hostname a
   assert.match(bar, /e\.key === "ArrowDown"/);
   assert.doesNotMatch(bar, /suggestqueries\.google\.com|duckduckgo\.com/);
 });
-test("Personal, Live and Shared use ONE Safari header and keep drag cancellation", () => {
+test("Personal and streaming tabs use ONE Safari header and keep drag cancellation", () => {
   const personal = read("src/components/PersonalTabView.tsx");
   const streamed = read("src/components/StreamedTabView.tsx");
   const canvas = read("src/components/SpaceCanvasPage.tsx");
@@ -45,5 +51,8 @@ test("Personal, Live and Shared use ONE Safari header and keep drag cancellation
   assert.match(personal, /writePersonalNavigation/);
   assert.doesNotMatch(personal, /src=\{widget\.url\}/);
   assert.match(streamed, /<ViewerSurface/);
-  assert.match(streamed, /Stop sharing/);
+  // The live control is the header circle only: no floating "Streaming…"
+  // label, dot panel or Pause/Resume text over the page.
+  assert.doesNotMatch(streamed, /sharingLabel|status-dot|watched|Pause streaming this tab/);
+  assert.match(read("src/components/SafariTabBar.tsx"), /live-toggle tab-control/);
 });

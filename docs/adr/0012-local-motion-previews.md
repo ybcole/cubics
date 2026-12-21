@@ -12,6 +12,9 @@ Presentation policy superseded by [ADR-0013](0013-heavy-site-motion-isolation.md
 
 ## Context
 
+> Superseded in part by [ADR-0019](0019-intentional-gesture-blanking.md): tab chrome now blanks guest content during motion instead of substituting snapshots.
+
+
 The owner reports a hitch **during** quick pans and zooms, after JS camera scheduling improvements. No profiler trace from the owner's Electron instance is available. Native embedded-page composition remains a plausible cost, not a confirmed single cause. React/math unit tests cannot certify Chromium rasterization performance.
 
 ## Decision

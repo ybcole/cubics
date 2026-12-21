@@ -133,22 +133,23 @@ test('M05 revocation cancels queued image preparation and revokes decoded local 
  assert.deepEqual(h.revoked,['blob:private-local']);h.decode();await settle();assert.equal(h.revoked.length,1);
 });
 
-test('M05 preview integration does not replace/destroy/pause/mute the native guest or sync pixels',()=>{
+test('M18 pan, zoom and WASD stay live; only a moved tab blanks instead of a still',()=>{
  const read=file=>fs.readFileSync(path.resolve(__dirname,'../../',file),'utf8');
- const view=read('src/components/PersonalTabView.tsx'),hook=read('src/lib/browser/useTabPreview.ts'),css=read('src/app/globals.css'),page=read('src/components/SpaceCanvasPage.tsx');
- assert.match(view,/<webview/);assert.match(view,/key=\{partition \+ ":" \+ generation\}/);
- assert.match(view,/useTabPreview\(containerRef, frameRef, previewScope, ready\)/);
- assert.doesNotMatch(hook,/localStorage|fetch\(|\.emit\(|pause\(|setAudioMuted|loadURL|executeJavaScript|destroy\(|did-start-loading/);
- assert.match(hook,/addEventListener\("did-navigate", invalidate\)/);
- assert.match(hook,/addEventListener\("did-navigate-in-page", refresh\)/);
- assert.match(hook,/ResizeObserver/);
- assert.match(hook,/data-preview-stale/);assert.match(hook,/syncStale/);
- assert.match(hook,/captureVisibleSnapshots/);assert.match(hook,/data-preview-live/);
- assert.doesNotMatch(page,/captureVisibleSnapshots|cancelExactSnapshots|releaseInstantSnapshots|exactSnapshotting|panSnapshotFired/);
- assert.match(hook,/record.dispose\(\)/);
- assert.match(css,/\[data-camera-moving="true"\] \[data-camera-guest="true"\]\[data-camera-preview="true"\]:not\(\[data-preview-stale="true"\]\) webview \{ display: none !important/);
- assert.match(css,/\[data-camera-moving="true"\] \[data-camera-preview="true"\]:not\(\[data-preview-stale="true"\]\) \.camera-preview \{ opacity: 1; \}/);
- assert.doesNotMatch(view,/camera-preview-fallback/);assert.doesNotMatch(css,/camera-preview-fallback/);
+ const personal=read('src/components/PersonalTabView.tsx'),streamed=read('src/components/StreamedTabView.tsx'),css=read('src/app/globals.css'),page=read('src/components/SpaceCanvasPage.tsx');
+ // Tabs no longer capture or display snapshots at all.
+ for (const view of [personal, streamed]) {
+  assert.doesNotMatch(view, /useTabPreview|camera-preview|data-camera-preview|data-preview-dragging|captureInstantSnapshot/);
+  assert.match(view, /data-camera-guest="true"/);
+ }
+ // Camera motion must NOT hide guest content: always live.
+ assert.doesNotMatch(css, /\[data-camera-moving="true"\] [^{]*webview/);
+ assert.doesNotMatch(css, /\[data-camera-moving="true"\] [^{]*video/);
+ // A moved tab blanks (the old still replacement), keyed to that card only.
+ assert.match(css, /\.react-rnd\.dragging webview/);
+ assert.match(css, /\.react-rnd\.dragging \.widget-card-body \{ background: var\(--color-surface\); \}/);
+ // The camera stays on the compositor while moving.
+ assert.match(page, /willChange: "transform"/);
+ assert.match(page, /translate3d\(\$\{-x\}px, \$\{-y\}px, 0\) scale\(\$\{z\}\)/);
 });
 
 test('M11 oversized guest surfaces decline native readback',async()=>{
@@ -218,15 +219,71 @@ test('M11 snapshot encoding scales down to the per-tab decoded pixel budget',asy
  await settle();h.flush();h.decode();const image=await promise;assert.ok(image.pixels<=20000);image.release();
 });
 
-test('M10 dragging uses the same prepared snapshot and holds background capture until drop',()=>{
+test('M18 dragging blanks only the moved tab and pauses background capture',()=>{
  const read=file=>fs.readFileSync(path.resolve(__dirname,'../../',file),'utf8');
- const view=read('src/components/PersonalTabView.tsx'),css=read('src/app/globals.css'),page=read('src/components/SpaceCanvasPage.tsx');
- assert.doesNotMatch(view,/widget-drag-placeholder/);
- assert.match(view,/data-preview-dragging=\{isDragging/);
- assert.match(css,/\[data-preview-dragging="true"\]\[data-camera-preview="true"\]:not\(\[data-preview-stale="true"\]\) \.camera-preview,/);
- // Resizing changes the card aspect ratio while the snapshot keeps its capture
- // aspect, so it must crop instead of stretching (fill) to the new box.
- assert.match(css,/\.camera-preview \{[^}]*object-fit: cover;[^}]*object-position: top left;/);
- assert.equal((page.match(/canvasWork.hold\(widgetWorkHold.current\)/g)||[]).length,2);
- assert.equal((page.match(/canvasWork.release\(widgetWorkHold.current\)/g)||[]).length,3);
+ const page=read('src/components/SpaceCanvasPage.tsx'),css=read('src/app/globals.css'),streamed=read('src/components/StreamedTabView.tsx');
+ // Resize and drag share handlers but only a drag gets the blanking class.
+ assert.match(page, /className=\{`react-rnd \$\{isDragging && !resizing \? "dragging" : ""\}`\}/);
+ assert.match(page, /canvasWork\.hold\(widgetWorkHold\.current\)/);
+ assert.match(page, /canvasWork\.release\(widgetWorkHold\.current\)/);
+ // The placeholder is a plain surface (no label) and never appears while resizing.
+ assert.match(css, /\.react-rnd\.dragging \.widget-drag-placeholder \{ display: flex; \}/);
+ assert.match(streamed, /className="widget-drag-placeholder" aria-hidden style=\{\{ display: isDragging && !isResizing \? "flex" : "none" \}\} \/>/);
+});
+test('M18 streaming tabs stay live during camera motion and reflow while resizing',()=>{
+ const read=file=>fs.readFileSync(path.resolve(__dirname,'../../',file),'utf8');
+ const view=read('src/components/StreamedTabView.tsx'),css=read('src/app/globals.css'),page=read('src/components/SpaceCanvasPage.tsx');
+ // Owner page and viewer video are not hidden by pan/zoom anymore.
+ assert.match(view, /data-camera-guest="true"/);
+ assert.doesNotMatch(css, /\[data-camera-moving="true"\] [^{]*webview/);
+ assert.doesNotMatch(css, /\[data-camera-moving="true"\] [^{]*video/);
+ // Resizing is never marked as dragging, so its live page keeps reflowing.
+ assert.match(page, /const \[resizing, setResizing\] = useState\(false\)/);
+ assert.match(page, /setResizing\(true\);/);
+ assert.match(page, /setResizing\(false\);/);
+ assert.match(page, /className=\{`react-rnd \$\{isDragging && !resizing \? "dragging" : ""\}`\}/);
+ assert.match(view, /isResizing\?: boolean;/);
+ assert.match(view, /display: isDragging && !isResizing \? "flex" : "none"/);
+});
+
+test('M18 the direct stream re-requests after a reconnect without reloading the tab',()=>{
+ const fs=require("node:fs"),path=require("node:path");
+ const view=fs.readFileSync(path.resolve(__dirname,'../../src/components/StreamedTabView.tsx'),'utf8');
+ assert.match(view,/const socketId = useHub\(\(s\) => s\.socketId\)/);
+ assert.match(view,/\[streaming, widget\.id, attachStream, socketId\]/);
+});
+
+test('M18 Home personal tabs use the same guest layout as the space canvas',async()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const personal=fs.readFileSync(path.resolve(__dirname,'../../src/components/PersonalTabView.tsx'),'utf8');
+ const streamed=fs.readFileSync(path.resolve(__dirname,'../../src/components/StreamedTabView.tsx'),'utf8');
+ // Home previously dropped the guest straight into the card body, so its
+ // webview kept the old pixel size on resize/fullscreen. Mirror the space
+ // structure: a flexible clipped wrapper whose guest fills it exactly.
+ assert.match(personal,/className="widget-card-body flex-1 min-h-0 flex flex-col"/);
+ assert.match(personal,/<div ref=\{stageRef\} className="flex-1 min-h-0 relative overflow-hidden">/);
+ assert.match(streamed,/const stageRef = useRef<HTMLDivElement>\(null\)/);
+ assert.match(streamed,/new ResizeObserver\(schedule\)/);
+ assert.match(streamed,/width: guestBox \? `\$\{guestBox\.width\}px` : "100%"/);
+ // Home feeds the guest its measured layout pixels so free resize, fullscreen
+ // and window resize actually reflow the embedded page.
+ assert.match(personal,/const stageRef = useRef<HTMLDivElement>\(null\)/);
+ assert.match(personal,/new ResizeObserver\(schedule\)/);
+ assert.match(personal,/width: guestBox \? `\$\{guestBox\.width\}px` : "100%"/);
+ assert.match(personal,/height: guestBox \? `\$\{guestBox\.height\}px` : "100%"/);
+});
+
+test('M18 a tab drag blanks only that tab; the camera never hides content',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const page=fs.readFileSync(path.resolve(__dirname,'../../src/components/SpaceCanvasPage.tsx'),'utf8');
+ const css=fs.readFileSync(path.resolve(__dirname,'../../src/app/globals.css'),'utf8');
+ // Wheel, pan and WASD still announce motion (diagnostics + effect suppression),
+ // but that flag no longer hides guests.
+ const begins=(page.match(/previewMotionRef\.current\?\.begin\?\.\(\)/g)||[]).length;
+ assert.ok(begins>=3);
+ assert.match(page,/world\.dataset\.cameraMoving = "true"/);
+ assert.doesNotMatch(css,/\[data-camera-moving="true"\] [^{]*(webview|video|iframe)\s*\{[^}]*visibility: hidden/);
+ // Per-Rnd drag class blanks only the moved card.
+ assert.match(css,/\.react-rnd\.dragging webview/);
+ assert.match(page,/className=\{`react-rnd \$\{isDragging && !resizing \? "dragging" : ""\}`\}/);
 });

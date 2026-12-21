@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useSignIn } from "@clerk/nextjs";
+import { useSignIn, useUser, useClerk } from "@clerk/nextjs";
 import {
   AuthShell,
   AuthField,
@@ -15,6 +15,8 @@ import {
 
 export default function SignInPage() {
   const { signIn, isLoaded, setActive } = useSignIn();
+  const { user } = useUser();
+  const clerk = useClerk();
   const router = useRouter();
 
   const [identifier, setIdentifier] = useState("");
@@ -23,6 +25,16 @@ export default function SignInPage() {
   const [step, setStep] = useState<"credentials" | "code">("credentials");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const sessionReset = useRef(false);
+
+  // The sign-in page is always a signed-out surface. If a session is still
+  // active (e.g. a half-finished switch), clear it before any provider flow so
+  // Clerk cannot complete sign-in silently without showing Google.
+  useEffect(() => {
+    if (!isLoaded || !user || sessionReset.current) return;
+    sessionReset.current = true;
+    void clerk.signOut({ redirectUrl: "/sign-in" });
+  }, [isLoaded, user, clerk]);
 
   async function handleCredentials(e: React.FormEvent) {
     e.preventDefault();
@@ -94,10 +106,21 @@ export default function SignInPage() {
     setError("");
     setLoading(true);
     try {
+      // An active Clerk session makes Clerk complete OAuth instantly, without
+      // ever showing Google's account chooser. End it and reload the sign-in
+      // page so the next attempt starts clean.
+      if (user) {
+        await clerk.signOut({ redirectUrl: "/sign-in" });
+        return;
+      }
+      // Use Clerk's supported redirect helper: it persists the sign-in across
+      // the redirect correctly. Google's account chooser is forced by the
+      // desktop shell, which appends prompt=select_account to the authorize URL.
       await signIn.authenticateWithRedirect({
         strategy: "oauth_google",
         redirectUrl: `${window.location.origin}/sso-callback`,
         redirectUrlComplete: `${window.location.origin}/`,
+        continueSignIn: false,
       });
     } catch (err) {
       setError(clerkErrorMessage(err, "Google sign-in failed."));

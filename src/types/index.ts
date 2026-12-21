@@ -16,6 +16,8 @@ export interface Widget {
   updatedAt: string;
   roomId: string;
   createdBy?: string | null;
+  /** Client-only: rendered optimistically before the row is persisted. */
+  pending?: boolean;
 }
 
 export interface Layout {
@@ -73,6 +75,32 @@ export interface WebSocketMessage {
   type: "WIDGET_ACTION" | "WIDGET_UPDATE" | "CURSOR_MOVE" | "CHAT_MESSAGE" | "ROOM_UPDATE";
   payload: Record<string, unknown>;
   roomId?: string;
+}
+
+export interface AiProviderPreset {
+  id: string;
+  label: string;
+  styles: string[];
+  defaultStyle: string;
+  models: string[];
+  custom: boolean;
+}
+
+/** Public metadata for a stored BYOK key; the key itself never leaves main. */
+export interface AiKeyEntry {
+  id: string;
+  provider: string;
+  style: string;
+  label: string;
+  model: string;
+  baseUrl?: string;
+  authStyle?: string;
+}
+
+export interface AiChatReply {
+  ok: boolean;
+  content?: string;
+  error?: string;
 }
 
 export interface ChatMessage {

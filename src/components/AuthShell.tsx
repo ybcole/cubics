@@ -94,8 +94,7 @@ export function GoogleButton({
   );
 }
 
-export function clerkErrorMessage(err: unknown, fallback: string): string {
-  if (isClerkAPIResponseError(err)) {
+export function clerkErrorMessage(err: unknown, fallback: string): string {  if (isClerkAPIResponseError(err)) {
     const first = err.errors?.[0];
     if (first?.code === "form_identifier_not_found") {
       return "No account found with that email or username.";

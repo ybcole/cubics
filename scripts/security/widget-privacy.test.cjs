@@ -17,16 +17,17 @@ test("M05 Personal URL/title redacted to unrelated room members, including admin
   assert.deepEqual([spectator.x,spectator.y,spectator.w,spectator.h], [1,2,10,12]);
   assert.equal(owner.url.includes("secret"), true, "no source record mutation");
 });
-test("M05 legacy ownerless widgets fail closed; Live/Shared remain explicitly distinct", () => {
+test("M05 legacy ownerless widgets fail closed; streaming tabs hide their URL", () => {
   const legacy={id:"orphan",title:"old token",url:"https://private.example/t?k=1",type:null,createdBy:null};
   assert.equal(redactWidgetForViewer(legacy,"bob").url,"about:blank");
   assert.equal(redactWidgetForViewer(legacy,"").title,"Private tab");
   const live={ ...legacy,type:"live-tab",createdBy:"alice" };
+  // Retired collaborative shared tabs now redact exactly like private tabs.
   const shared={ ...legacy,type:"shared-browser",createdBy:"alice" };
   assert.equal(redactWidgetForViewer(live,"bob").url,"about:blank");
-  assert.equal(redactWidgetForViewer(live,"bob").title,"Live tab");
-  assert.equal(redactWidgetForViewer(shared,"bob").url,"https://private.example/");
-  assert.equal(redactWidgetForViewer(shared,"bob").title,"Shared tab");
+  assert.equal(redactWidgetForViewer(live,"bob").title,"Streaming tab");
+  assert.equal(redactWidgetForViewer(shared,"bob").url,"about:blank");
+  assert.equal(redactWidgetForViewer(shared,"bob").title,"Private tab");
   assert.deepEqual(redactWidgetForViewer(shared,"alice"),shared);
 });
 test("M05 legacy GET requires authenticated per-viewer redaction and disables caching",()=>{
@@ -42,12 +43,10 @@ test("M05 ownerless Personal title redacted in legacy v1 snapshot", () => {
   assert.doesNotMatch(snapshot,/title:\s*widget\.title/);
 });
 
-test("M05 Shared safe site strips path, credentials, query and fragment",()=>{
-  const {safeSharedSite}=require("../../src/lib/security/widget-privacy.cjs");
-  assert.equal(safeSharedSite("https://private.example/pay/invoice/secret?token=abcd#draft"),
-    "https://private.example/");
-  assert.equal(safeSharedSite("https://user:pass@private.example/bank"),"about:blank");
-  assert.equal(safeSharedSite("javascript:alert(1)"),"about:blank");
-  assert.equal(safeSharedSite("tab-share"),"about:blank");
-  assert.equal(safeSharedSite("https://private.example:443/path?secret=a"),"https://private.example/");
+test("M05 no viewer ever receives a widget URL, shared or private",()=>{
+  const {redactWidgetForViewer}=require("../../src/lib/security/widget-privacy.cjs");
+  const live={id:"w",roomId:"alpha",type:"live-tab",createdBy:"alice",
+    url:"https://private.example/pay/invoice/secret?token=abcd#draft",title:"Invoices"};
+  assert.equal(redactWidgetForViewer(live,"bob").url,"about:blank");
+  assert.equal(redactWidgetForViewer(live,"bob").title,"Streaming tab");
 });

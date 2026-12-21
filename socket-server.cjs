@@ -4,11 +4,26 @@ const { isInJoinedRoom, sameJoinedRoom } = require("./src/lib/security/realtime-
 const { allowedSocketOrigins, createProductionVerifier } = require("./src/lib/security/realtime-identity.cjs");
 const { checkRoomMembership, checkRoomAction } = require("./src/lib/security/realtime-membership.cjs");
 
+// Short-lived per-operation authorization memo. Drag/resize, cursor samples
+// and SDP/ICE bursts must not query PostgreSQL for every packet; membership
+// revocation still lands through the periodic recheck.
+const OPERATION_CACHE_MS = 5000;
+const operationCache = new Map();
+function cachedOperation(key, now) {
+  const hit = operationCache.get(key);
+  if (!hit) return undefined;
+  if (hit.until <= now) {
+    operationCache.delete(key);
+    return undefined;
+  }
+  return hit.allowed;
+}
+
 function createRealtimeServer({
   verifyIdentity = createProductionVerifier(),
   authorizeRoom = checkRoomMembership,
   authorizeOperation = checkRoomAction,
-  membershipRecheckMs = 5000,
+  membershipRecheckMs = 10_000,
   allowedOrigins = allowedSocketOrigins(),
   server = createServer(),
 } = {}) {
@@ -79,46 +94,20 @@ function broadcastPresence(roomId) {
   io.to(roomId).emit("presence:update", { roomId, members });
 }
 
-// Whitelist remote input to a hosted Shared tab; arbitrary payloads must not
-// reach an Electron webview or carry private URL/title metadata to its host.
-function sanitizeSharedInput(input) {
-  const types = new Set(["mousedown","mouseup","mousemove","wheel","keydown","keyup"]);
-  if (!input || typeof input !== "object" || !types.has(input.type)) return null;
-  const out = { type: input.type };
-  for (const key of ["shiftKey","ctrlKey","altKey","metaKey"]) {
-    if (input[key] !== undefined) {
-      if (typeof input[key] !== "boolean") return null;
-      out[key] = input[key];
-    }
-  }
-  if (input.type.startsWith("mouse") || input.type === "wheel") {
-    if (!Number.isFinite(input.nx) || !Number.isFinite(input.ny) ||
-        input.nx < 0 || input.nx > 1 || input.ny < 0 || input.ny > 1) return null;
-    out.nx = input.nx;
-    out.ny = input.ny;
-    if (input.button !== undefined) {
-      if (!Number.isInteger(input.button) || input.button < 0 || input.button > 4) return null;
-      out.button = input.button;
-    }
-    if (input.type === "wheel") {
-      if (!Number.isFinite(input.deltaX) || !Number.isFinite(input.deltaY) ||
-          Math.abs(input.deltaX) > 2000 || Math.abs(input.deltaY) > 2000) return null;
-      out.deltaX = input.deltaX;
-      out.deltaY = input.deltaY;
-    }
-  } else {
-    if (typeof input.key !== "string" || !input.key ||
-        input.key.length > 40 || typeof input.code !== "string" ||
-        input.code.length > 40) return null;
-    out.key = input.key;
-    out.code = input.code;
-  }
-  return out;
-}
-
-/** Live/shared browser tabs: widgetId -> { hostId, hostName, kind, roomId, ownerId } */
-/** @type {Map<string, { hostId: string, hostName: string, kind: "live" | "shared", roomId: string, ownerId: string | null }>} */
+/** Streaming tabs: widgetId -> { hostId, hostName, kind, roomId, ownerId } */
+/** @type {Map<string, { hostId: string, hostName: string, kind: "live", roomId: string, ownerId: string | null }>} */
 const tabHosts = new Map();
+
+/** widgetId -> Set<socketId> of viewers that negotiated a direct connection. */
+const rtcPeers = new Map();
+function rtcPeerSet(widgetId) {
+  let peers = rtcPeers.get(widgetId);
+  if (!peers) { peers = new Set(); rtcPeers.set(widgetId, peers); }
+  return peers;
+}
+function clearRtcPeers(widgetId) {
+  rtcPeers.delete(widgetId);
+}
 
 function tabHostState(widgetId, host) {
   return {
@@ -190,8 +179,12 @@ io.on("connection", (socket) => {
         socket.emit("room:denied", { roomId, reason: "Membership revoked" });
         socket.disconnect(true);
       }
-    } catch {
-      // Fail closed: no passive room events when authority is unavailable.
+    } catch (error) {
+      // A transient pool/authority timeout is not a revocation: keep the
+      // connection and its tab hosts, and let the next recheck decide.
+      // JWT expiry still bounds how long a stale session can linger.
+      if (error?.retryable === true) return;
+      // Fail closed on authoritative errors: no passive room events.
       if (socket.connected) {
         socket.emit("room:denied", { roomId, reason: "Membership authority unavailable" });
         socket.disconnect(true);
@@ -213,8 +206,10 @@ io.on("connection", (socket) => {
     if (event === "room:join") return next();
     const roomId = socket.data.roomId;
     if (!roomId) return next(new Error("No authorized room"));
-    const cached = event === "cursor:move" &&
-      socket.data.memberCheckedAt && Date.now() - socket.data.memberCheckedAt < 2000;
+    const now = Date.now();
+    const cached = (event === "cursor:move" || event === "widget:update" ||
+      event === "rtc:signal") &&
+      socket.data.memberCheckedAt && now - socket.data.memberCheckedAt < 10_000;
     const policies = {
       "room:update": "room.rename",
       "widget:add": "widget.create",
@@ -225,10 +220,9 @@ io.on("connection", (socket) => {
     // Treat the client's mode as a requested operation, NOT authority:
     // the internal PostgreSQL ACL validates actual mode and owner.
     const action = event === "tab:host"
-      ? payload?.kind === "live" ? "media.host.live"
-        : payload?.kind === "shared" ? "media.host.shared" : "media.host.invalid"
-      : event === "tab:join" ? "media.view"
-      : event === "tab:input" ? "control.send"
+      ? payload?.kind === "live" ? "media.host.live" : "media.host.invalid"
+      : event === "tab:join" || event === "rtc:request" || event === "rtc:signal" ||
+        event === "rtc:leave" ? "media.view"
       : policies[event];
     const widgetId = event === "widget:delete" ? payload :
       event === "widget:add" || event === "widget:update" ? payload?.id : payload?.widgetId;
@@ -237,7 +231,10 @@ io.on("connection", (socket) => {
       return next(new Error("Invalid authorized widget"));
     }
     try {
-      if (!cached && !(await authorizeRoom(socket.data.userId, roomId))) {
+      // An action check already verifies room membership in the same authority
+      // round trip, so never pay for two lookups (4 queries) per event.
+      if (!cached && action === undefined &&
+          !(await authorizeRoom(socket.data.userId, roomId))) {
         socket.emit("room:denied", { roomId, reason: "Access revoked" });
         removeTabViewer(socket.id);
         releaseTabHosts(socket.id);
@@ -246,13 +243,24 @@ io.on("connection", (socket) => {
         socket.data.memberCheckedAt = 0;
         return next(new Error("Forbidden"));
       }
-      if (action && !(await authorizeOperation(socket.data.userId, roomId, action, widgetId))) {
+      if (action === "widget.modify" || action === "media.view") {
+        const key = `${socket.data.userId}:${roomId}:${action}:${widgetId}`;
+        let allowed = cachedOperation(key, now);
+        if (allowed === undefined) {
+          allowed = await authorizeOperation(socket.data.userId, roomId, action, widgetId);
+          operationCache.set(key, { allowed, until: now + OPERATION_CACHE_MS });
+          if (operationCache.size > 1000) {
+            for (const [k, v] of operationCache) if (v.until <= now) operationCache.delete(k);
+          }
+        }
+        if (!allowed) return next(new Error("Forbidden room or widget action"));
+      } else if (action && !(await authorizeOperation(socket.data.userId, roomId, action, widgetId))) {
         return next(new Error("Forbidden room or widget action"));
       }
       socket.data.memberCheckedAt = Date.now();
       next();
-    } catch {
-      next(new Error("Cannot verify workspace authorization"));
+    } catch (error) {
+      next(new Error(error?.retryable ? "Authority temporarily unavailable" : "Cannot verify workspace authorization"));
     }
   });
 
@@ -435,24 +443,32 @@ io.on("connection", (socket) => {
     io.to(roomId).emit("rooms:changed", { roomId, avatar, name });
   });
 
-  // The obsolete widget:input and token:request/release relays are retired.
-  // Remote control is only accepted on DB-authorized tab:input for an
-  // explicitly started Shared widget and a currently watching participant.
+  // The obsolete widget:input and token:request/release relays are retired,
+  // as is remote control of a Shared tab. Tab streaming is view-only.
 
   socket.on("disconnect", () => {
     clearInterval(revocationTimer);
     const roomId = socket.data.roomId;
     cursors.delete(socket.id);
+    for (const [widgetId, peers] of rtcPeers.entries()) {
+      if (!peers.delete(socket.id)) continue;
+      if (peers.size === 0) rtcPeers.delete(widgetId);
+      const host = tabHosts.get(widgetId);
+      const target = host && io.sockets.sockets.get(host.hostId);
+      if (target) target.emit("rtc:peer-left", { widgetId, peerId: socket.id });
+    }
     removeTabViewer(socket.id);
     releaseTabHosts(socket.id);
     leaveRoom(socket);
   });
 
-  // Deprecated sb:* peer signaling was never used by the current client.
-  // All Live/Shared media uses LiveKit and tab:* widget-verified signaling;
-  // leaving a parallel raw WebRTC path enabled bypasses M05 media grants.
+  // Direct tab streaming relays SDP/ICE between the stream host and its
+  // viewers. The event middleware verifies room membership and the per-widget
+  // media.view ACL first; these handlers additionally pin the exchange to the
+  // registered host, a peer that actually requested the widget, and the same
+  // room. Media itself is peer-to-peer, so no server ever carries tab pixels.
 
-  // === Live / shared browser tab streaming ===
+  // === Tab streaming ===
   socket.on("tab:join", ({ widgetId } = {}) => {
     if (!socket.data.roomId || !widgetId || typeof widgetId !== "string" ||
         widgetId.length > 128) return;
@@ -480,8 +496,7 @@ io.on("connection", (socket) => {
   socket.on("tab:host", ({ widgetId, kind, hostName } = {}) => {
     const roomId = socket.data.roomId;
     if (!roomId || !widgetId || typeof widgetId !== "string" ||
-        widgetId.length > 128 || (kind !== "live" && kind !== "shared")) return;
-    const tabKind = kind;
+        widgetId.length > 128 || kind !== "live") return;
     // The middleware has validated actual DB mode/creator, not ownerId
     // provided by a peer.
 
@@ -501,7 +516,7 @@ io.on("connection", (socket) => {
     const host = {
       hostId: socket.id,
       hostName: hostName || socket.data.userName || "Guest",
-      kind: tabKind,
+      kind: "live",
       roomId,
       ownerId: socket.data.userId || null,
     };
@@ -516,30 +531,63 @@ io.on("connection", (socket) => {
     if (!host || host.hostId !== socket.id) return;
     tabHosts.delete(widgetId);
     const viewers = tabViewers.get(widgetId);
-    // Explicit Stop withdraws ALL previous watcher state.
+    // Explicit stop withdraws ALL previous watcher state.
     if (viewers) tabViewers.delete(widgetId);
+    clearRtcPeers(widgetId);
     io.to(host.roomId).emit("tab:host-state", tabHostState(widgetId, null));
   });
 
-  socket.on("tab:input", ({ widgetId, input } = {}) => {
-    if (typeof widgetId !== "string" || !widgetId || widgetId.length > 128 ||
-        !input || typeof input !== "object" || Array.isArray(input)) return;
+  // A viewer asks the current host for a direct (serverless-media) connection.
+  socket.on("rtc:request", ({ widgetId } = {}) => {
+    const roomId = socket.data.roomId;
+    if (!roomId || typeof widgetId !== "string") return;
     const host = tabHosts.get(widgetId);
-    if (!host || host.kind !== "shared" ||
-        !isInJoinedRoom(socket, host.roomId) || host.hostId === socket.id ||
-        !tabViewers.get(widgetId)?.has(socket.id)) return;
-    const target = io.sockets.sockets.get(host.hostId);
-    if (!target || !isInJoinedRoom(target, host.roomId)) return;
-    const safe = sanitizeSharedInput(input);
-    if (!safe) return;
-    if (safe.type === "mousemove") {
-      const prev = socket.data.lastSharedMoveAt || 0;
-      if (Date.now() - prev < 25) return;
-      socket.data.lastSharedMoveAt = Date.now();
+    if (!host || host.roomId !== roomId || host.hostId === socket.id) {
+      socket.emit("rtc:unavailable", { widgetId });
+      return;
     }
-    (safe.type === "mousemove" ? target.volatile : target).emit("tab:input", {
-      widgetId, input: safe, from: socket.id,
-    });
+    const target = io.sockets.sockets.get(host.hostId);
+    if (!target || !isInJoinedRoom(target, roomId)) {
+      socket.emit("rtc:unavailable", { widgetId });
+      return;
+    }
+    rtcPeerSet(widgetId).add(socket.id);
+    target.emit("rtc:peer", { widgetId, peerId: socket.id });
+  });
+
+  // Relay one SDP/ICE message: host -> requested peer, or peer -> host only.
+  socket.on("rtc:signal", ({ widgetId, target, signal } = {}) => {
+    const roomId = socket.data.roomId;
+    if (!roomId || typeof widgetId !== "string" || widgetId.length > 128 ||
+        typeof target !== "string" || !target || target.length > 128) return;
+    if (!signal || typeof signal !== "object" || Array.isArray(signal)) return;
+    if (!["offer", "answer", "candidate"].includes(signal.type)) return;
+    let encoded;
+    try { encoded = JSON.stringify(signal); } catch { return; }
+    if (typeof encoded !== "string" || encoded.length > 65536) return;
+    const host = tabHosts.get(widgetId);
+    if (!host || host.roomId !== roomId) return;
+    const peers = rtcPeers.get(widgetId);
+    if (!peers) return;
+    const destination = io.sockets.sockets.get(target);
+    if (!destination || !isInJoinedRoom(destination, roomId)) return;
+    if (socket.id === host.hostId) {
+      // Only peers that actually requested this widget may receive an offer.
+      if (!peers.has(target)) return;
+    } else if (!peers.has(socket.id) || target !== host.hostId) {
+      return;
+    }
+    destination.emit("rtc:signal", { widgetId, from: socket.id, signal });
+  });
+
+  socket.on("rtc:leave", ({ widgetId } = {}) => {
+    if (typeof widgetId !== "string") return;
+    const peers = rtcPeers.get(widgetId);
+    if (!peers || !peers.delete(socket.id)) return;
+    if (peers.size === 0) rtcPeers.delete(widgetId);
+    const host = tabHosts.get(widgetId);
+    const target = host && io.sockets.sockets.get(host.hostId);
+    if (target) target.emit("rtc:peer-left", { widgetId, peerId: socket.id });
   });
 
 

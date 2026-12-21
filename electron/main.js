@@ -9,6 +9,10 @@ const { scopeDigest } = require("./personal-navigation-vault.cjs");
 const { createRecoveryBundle, openRecoveryBundle } = require("./personal-navigation-recovery.cjs");
 const { getOrCreateBrowserDeviceId, browserProfileDescriptor } = require("./browser-profile.cjs");
 const { PersonalNavigationVault, protectedVaultAvailable } = require("./personal-navigation-vault.cjs");
+const {
+  AiKeyStore, chatWithProvider, draftSecret, providerList,
+  streamChatWithProvider, validateKey,
+} = require("./ai-byok.cjs");
 
 // Device-local guest scope. It never represents a Clerk account and never
 // authorizes cloud requests; only the trusted host renderer can request it.
@@ -49,6 +53,7 @@ let verifiedAccountId = null;
 let browserIdentityQueue = Promise.resolve();
 let cachedDeviceMarker = null;
 let personalVault = null;
+let aiKeyStore = null;
 // A cloud copy can only be removed after the owner's backup was exported,
 // decrypted again from the saved file, and the local URL has not changed.
 // Proof lives in RAM; restart/new navigation requires another verified backup.
@@ -71,6 +76,11 @@ async function readSafeRecoveryFile(filePath) {
     return await file.readFile();
   } finally { await file.close(); }
 }
+function getAiKeyStore() {
+  if (!aiKeyStore) aiKeyStore = new AiKeyStore(app.getPath("userData"), safeStorage);
+  return aiKeyStore;
+}
+
 function devicePersonalVault() {
   if (!personalVault) personalVault = new PersonalNavigationVault(app.getPath("userData"), safeStorage);
   return personalVault;
@@ -163,6 +173,21 @@ function waitForServer(url, timeoutMs = 30000) {
 
 function isAppOrigin(url) { return isAppUrl(url, appOrigin); }
 function isAuthTarget(url) { return isAuthUrl(url); }
+
+/** Google only shows its account chooser with prompt=select_account. Return the
+ * rewritten authorize URL when the target is a Google OAuth authorize page
+ * without an explicit prompt, otherwise null. The query string is appended to
+ * textually — never re-serialized — so OAuth `state`, `nonce` and `redirect_uri`
+ * encodings stay byte-identical (re-encoding a `+` corrupted the request). */
+function googleAccountChooserUrl(candidate) {
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== "https:" || url.hostname !== "accounts.google.com") return null;
+    if (!url.pathname.startsWith("/o/oauth2/")) return null;
+    if (/(?:^|[?&])prompt=/.test(url.search)) return null;
+    return candidate + (candidate.includes("?") ? "&" : "?") + "prompt=select_account";
+  } catch { return null; }
+}
 
 const configuredSessions = new WeakSet();
 const permissions = new Map();
@@ -483,6 +508,18 @@ function createWindow(url) {
   };
   mainWindow.webContents.on("will-navigate", stopUnsafeNavigation);
   mainWindow.webContents.on("will-redirect", stopUnsafeNavigation);
+
+  // Clerk's Google connection can complete silently against an existing Google
+  // session; force Google's account chooser on the OAuth authorize URL. The
+  // Clerk client cannot request this (oidcPrompt is ignored for oauth_google).
+  const forceGoogleAccountChooser = (event, target) => {
+    const forced = googleAccountChooserUrl(target);
+    if (!forced) return;
+    event.preventDefault();
+    void mainWindow.loadURL(forced);
+  };
+  mainWindow.webContents.on("will-navigate", forceGoogleAccountChooser);
+  mainWindow.webContents.on("will-redirect", forceGoogleAccountChooser);
 
   // Child OAuth/Clerk windows must not turn into open browsing surfaces.
   mainWindow.webContents.on("did-create-window", (childWindow) => {
@@ -814,6 +851,84 @@ ipcMain.handle("cubics:clear-browser-data", (event, kind, widgetId, expectedUser
     return { cleared: true };
   };
   return serializeBrowserTask(clear);
+});
+
+// BYOK AI chat (ADR-0020). Keys live only in the main process, encrypted by
+// safeStorage; the renderer receives provider metadata and completions only.
+ipcMain.handle("cubics:ai-providers", (event) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const store = getAiKeyStore();
+  return { available: store.available(), providers: providerList() };
+});
+
+ipcMain.handle("cubics:ai-list", (event) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const store = getAiKeyStore();
+  return { available: store.available(), entries: store.available() ? store.list() : [] };
+});
+
+ipcMain.handle("cubics:ai-add", async (event, payload) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  if (payload?.skipValidation === true) {
+    const entry = await getAiKeyStore().add(payload);
+    return { entry, verified: false, models: [], skipped: true };
+  }
+  // Validate before persisting: a key that the provider rejects must not be
+  // silently stored as if it worked.
+  const draft = await draftSecret(payload);
+  const validation = await validateKey(draft);
+  const entry = await getAiKeyStore().add(payload);
+  return { entry, verified: validation.verified, models: validation.models, probed: validation.probed === true };
+});
+
+ipcMain.handle("cubics:ai-models", async (event, payload) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const secret = typeof payload?.id === "string"
+    ? getAiKeyStore().secret(payload.id)
+    : await draftSecret(payload);
+  if (!secret) return { verified: false, models: [] };
+  return validateKey(secret);
+});
+
+ipcMain.handle("cubics:ai-stream", async (event, payload) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const secret = getAiKeyStore().secret(typeof payload?.id === "string" ? payload.id : "");
+  if (!secret) return { ok: false, error: "AI key not found" };
+  const requestId = typeof payload?.requestId === "string" ? payload.requestId.slice(0, 80) : "";
+  try {
+    const content = await streamChatWithProvider(secret, payload?.messages, {
+      onDelta: (text) => {
+        if (!requestId || event.sender.isDestroyed()) return;
+        try {
+          event.sender.send("cubics:ai-stream", { requestId, type: "delta", text });
+        } catch { /* window closed mid-stream */ }
+      },
+    });
+    return { ok: true, content };
+  } catch (error) {
+    const message = typeof error?.message === "string" ? error.message.slice(0, 200) : "AI request failed";
+    return { ok: false, error: message };
+  }
+});
+
+ipcMain.handle("cubics:ai-remove", (event, id) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  return { removed: getAiKeyStore().remove(id) };
+});
+
+ipcMain.handle("cubics:ai-chat", async (event, payload) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  try {
+    const store = getAiKeyStore();
+    const secret = store.secret(typeof payload?.id === "string" ? payload.id : "");
+    if (!secret) return { ok: false, error: "AI key not found" };
+    const content = await chatWithProvider(secret, payload?.messages);
+    return { ok: true, content };
+  } catch (error) {
+    // Never surface request bodies, headers or the key itself.
+    const message = typeof error?.message === "string" ? error.message.slice(0, 200) : "AI request failed";
+    return { ok: false, error: message };
+  }
 });
 
 ipcMain.handle("cubics:set-fullscreen", (event, on) => {

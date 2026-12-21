@@ -21,7 +21,7 @@
 | [M02](#m02) | Cloud boundary, deployable architecture, and secret removal | 5/9 | 0/2 | Partial |
 | [M03](#m03) | Identity, roles, workspace permissions, and account management | 0/8 | 0/2 | Partial |
 | [M04](#m04) | Electron hardening, privileged IPC, and native platform boundaries | 5/8 | 0/2 | Partial |
-| [M05](#m05) | Browser profiles, privacy isolation, and ownership | 3/8 | 0/2 | Partial |
+| [M05](#m05) | Browser profiles, privacy isolation, and ownership | 3/14 | 0/2 | Partial |
 | [M06](#m06) | Main-process Browser Session Manager and lifecycle contracts | 0/8 | 0/2 | Not started |
 | [M07](#m07) | Browser surface compositor and WebContentsView migration | 0/8 | 0/2 | Not started |
 | [M08](#m08) | Tab continuity, snapshot recovery, and crash boundaries | 0/8 | 0/2 | Partial |
@@ -34,7 +34,7 @@
 | [M15](#m15) | Authoritative realtime sync, ordering, and concurrent editing | 0/8 | 0/2 | Partial |
 | [M16](#m16) | Presence, chat, notifications, and collaboration affordances | 0/8 | 0/2 | Partial |
 | [M17](#m17) | Personal, Live, and Shared modes with host/control leases | 0/8 | 0/2 | Partial |
-| [M18](#m18) | LiveKit media, streaming budgets, audio, and capture lifecycle | 0/8 | 0/2 | Partial |
+| [M18](#m18) | LiveKit media, streaming budgets, audio, and capture lifecycle | 0/10 | 0/2 | Partial |
 | [M19](#m19) | Cloud operations, scaling, tenancy, and infrastructure | 0/8 | 0/2 | Partial |
 | [M20](#m20) | Observability, diagnostics, privacy-safe telemetry, and support | 0/8 | 0/2 | Partial |
 | [M21](#m21) | Automated testing, accessibility, security, and performance qualification | 0/9 | 0/2 | Partial |
@@ -188,7 +188,13 @@ Only M00 has recorded milestone closeout. Counts measure checked requirements, n
 - [ ] **M05.05** Make Live sharing explicit, visibly active, revocable, and restricted to authorized viewers. (Explicit host Start/Stop, DB-verified creator/widget media signaling, separate viewer-only and widget publisher LiveKit grants, sanitized Shared input; [security](https://github.com/ybcole/cubics/actions/runs/43542571565), [UI build](https://github.com/ybcole/cubics/actions/runs/43542571605), and [native 3-OS](https://github.com/ybcole/cubics/actions/runs/43542571547) PASS. Server-side LiveKit membership-remove eviction and whole-room delete implemented with room-scoped pseudonymous identity; signed LiveKit post-join webhook check added; provider webhook configuration, durable eviction retries, real self-hosted token rejoin testing, and real two-account acceptance remain pending.)
 - [ ] **M05.06** Provide profile sign-out, data clearing, retention, export/delete, and account-switching controls. (Native IPC for site-data clearing, metadata export, portable encrypted per-tab backup/import, local forget and default-OFF owner-consented cloud scrub implemented; simplified Safari-style tab UI no longer exposes advanced controls, which must move to dedicated privacy settings. Complete profile export/deletion, retention policy and real-account acceptance remain open.)
 - [ ] **M05.07** Keep OS-protected secrets out of ordinary synced workspace records and unencrypted local preferences. (New Personal URL writes are rejected by the cloud API and stored only in OS-encrypted device files; [native Linux/macOS/Windows restart checks PASS](https://github.com/ybcole/cubics/actions/runs/43551806678). Historical PostgreSQL URLs/backups, real-account and signed-installer keychain acceptance remain pending.)
-- [ ] **M05.08** Test two Cubics accounts, multiple workspaces, cookies, shared-control interactions, and device restart for data isolation. (Mock-auth two-process device restart and cross-account cookie denial added; real Clerk, multiple workspaces, and shared-control integration still pending.)
+- [ ] **M05.08** Test two Cubics accounts, multiple workspaces, cookies, shared-control interactions, and device restart for data isolation.
+- [ ] **M05.09** Keep BYOK AI provider keys OS-encrypted in the desktop main process only; never expose them to the renderer, sockets or Cubics cloud.
+- [ ] **M05.10** Keep AI chat threads device-local; call only allowlisted provider endpoints from main with bounded payloads and no server proxy.
+- [ ] **M05.11** Persist account-scoped AI chat text in PostgreSQL with Clerk-scoped queries, RLS defense-in-depth, a rolling 200-message window and a 100-chat cap; never store keys or provider parameters.
+- [ ] **M05.12** Provide new-chat and saved-chat history controls, automatic naming, and account-scoped deletion; keep space chat separate and AI text out of the realtime service.
+- [ ] **M05.13** Support OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and SSRF-guarded custom HTTPS endpoints in BYOK settings; keep keys main-only and never log them.
+- [ ] **M05.14** Validate BYOK keys on save, fetch provider model lists, stream replies for every supported style and retry 429/5xx with bounded backoff. (Mock-auth two-process device restart and cross-account cookie denial added; real Clerk, multiple workspaces, and shared-control integration still pending.)
 
 **Exit verification:**
 
@@ -504,9 +510,9 @@ Only M00 has recorded milestone closeout. Counts measure checked requirements, n
 
 **Prerequisites:** 03, 06, 15
 
-**Implementation status (2026-11-21): Partial.** LiveKit viewer/publisher grants, native tab capture/fallback, simulcast/dynacast, visibility-based subscribe tiers, posters and viewer-driven capture. **Remaining:** Background audio/device UX, dynamic measured media budgets, quality/network/codec tests and deployed revocation/webhook qualification. [Evidence and limits](docs/milestones/STATUS_2026-11-21.md#m18).
+**Implementation status (2026-12-17): Partial.** Direct P2P tab streaming is the free default (no media server; ACL-checked SDP/ICE relay, bounded host uplink); LiveKit stays as an optional SFU scale tier, and collaborative Shared tabs/remote input are retired ([ADR-0018](docs/adr/0018-free-first-tab-streaming-transport.md)). Native tab capture/fallback, simulcast/dynacast, visibility-based subscribe tiers and posters remain. **Remaining:** Background audio/device UX, dynamic measured media budgets, two-machine NAT/TURN plus quality/codec tests, and deployed revocation/webhook qualification. [Evidence and limits](docs/milestones/STATUS_2026-11-21.md#m18).
 
-- [ ] **M18.01** Retain LiveKit as the SFU; ensure hosted-only token signing and workspace-scoped publish/subscribe grants.
+- [ ] **M18.01** Keep LiveKit OSS as an optional SFU scale tier behind `NEXT_PUBLIC_CUBICS_TAB_TRANSPORT=sfu`; ensure hosted-only token signing and workspace-scoped publish/subscribe grants.
 - [ ] **M18.02** Capture a host's webContents or screen only while explicitly shared and needed by authorized viewers or a deliberate recording workflow.
 - [ ] **M18.03** Separate viewer subscription from host tab lifetime: off-screen viewers may unsubscribe without stopping the browser.
 - [ ] **M18.04** Budget full-quality, low-quality, and unsubscribed streams by visible pixel area, selected tab, user priority, and device capability.
@@ -514,6 +520,8 @@ Only M00 has recorded milestone closeout. Counts measure checked requirements, n
 - [ ] **M18.06** Handle audio independently of video visibility; support user-intended background listening, mute, device selection, and voice controls.
 - [ ] **M18.07** Use bounded simulcast/adaptive stream parameters, capture cool-downs, and explicit pause/stop controls for CPU/GPU conservation.
 - [ ] **M18.08** Test zero/one/many viewers, slow networks, device changes, track restarts, revoked permissions, codec compatibility, and host crashes.
+- [ ] **M18.09** Stream tabs directly to authorized viewers over peer-to-peer WebRTC by default with no media server: one host capture, per-viewer connections, bounded uplink, and an ACL-checked SDP/ICE relay only.
+- [ ] **M18.10** Retire collaborative Shared tabs and remote input: creation, grants and wire events removed; legacy rows render inert and all spectator URLs stay redacted.
 
 **Exit verification:**
 

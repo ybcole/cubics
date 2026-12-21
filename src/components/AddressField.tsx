@@ -12,7 +12,7 @@ interface AddressSuggestion {
   url?: string;
 }
 
-/** Safari-style minimal tab chrome shared by Personal, Live and Shared tabs.
+/** Safari-style minimal tab chrome shared by Personal and streaming tabs.
  * Display-only hostname is never used for navigation: editing always reveals
  * the exact, full URL supplied by the owning browser/webview.
  */

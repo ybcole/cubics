@@ -47,6 +47,27 @@ declare global {
       exportBrowserProfileInfo: (kind: "personal" | "tab" | "shared", widgetId: string | null, expectedUserId: string) => Promise<{ exported: boolean }>;
       clearBrowserData: (kind: "personal" | "tab" | "shared", widgetId: string | null, expectedUserId: string) => Promise<{ cleared: boolean }>;
       onBrowserDataCleared: (callback: (detail: { kind: "personal" | "tab" | "shared"; userId: string; widgetId: string | null }) => void) => () => void;
+      ai: {
+        providers: () => Promise<{ available: boolean; providers: import("./index").AiProviderPreset[] }>;
+        list: () => Promise<{ available: boolean; entries: import("./index").AiKeyEntry[] }>;
+        add: (payload: {
+          provider: string; model: string; label?: string; apiKey: string;
+          style?: string; baseUrl?: string; authStyle?: string; skipValidation?: boolean;
+        }) => Promise<{ entry: import("./index").AiKeyEntry; verified: boolean; models: string[]; probed?: boolean; skipped?: boolean }>;
+        models: (payload: {
+          id?: string; provider?: string; model?: string; apiKey?: string;
+          style?: string; baseUrl?: string; authStyle?: string;
+        }) => Promise<{ verified: boolean; models: string[] }>;
+        remove: (id: string) => Promise<{ removed: boolean }>;
+        chat: (payload: {
+          id: string;
+          messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
+        }) => Promise<import("./index").AiChatReply>;
+        chatStream: (payload: {
+          id: string;
+          messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
+        }, onDelta: (text: string) => void) => Promise<import("./index").AiChatReply>;
+      };
       getTabMediaSourceId: (webContentsId: number) => Promise<string>;
       suggestAddress: (query: string) => Promise<{
         items: Array<{ kind: "tab" | "history" | "search"; label: string; url?: string }>;

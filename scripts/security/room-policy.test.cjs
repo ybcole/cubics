@@ -36,12 +36,14 @@ test("media grants require widget host ownership or elevated room role",()=>{
   assert.equal(canRoomAction("ADMIN","media.host"),true);
 });
 
-test("M05 Live is creator-only and Shared control requires a verified Shared widget",()=>{
+test("M05 streaming is creator-only; retired Shared control has no grant",()=>{
   const {canRoomAction}=require("../../src/lib/security/room-policy.cjs");
   assert.equal(canRoomAction("MEMBER","media.host.live",{ownsWidget:true}),true);
   assert.equal(canRoomAction("OWNER","media.host.live",{ownsWidget:false}),false);
-  assert.equal(canRoomAction("MEMBER","media.host.shared",{isSharedWidget:true}),true);
-  assert.equal(canRoomAction("MEMBER","media.host.shared",{isSharedWidget:false}),false);
-  assert.equal(canRoomAction("MEMBER","control.send",{isSharedWidget:true}),true);
+  // Collaborative "Shared tab" control is retired: even a matching flag or a
+  // room owner must not regain it.
+  assert.equal(canRoomAction("MEMBER","media.host.shared",{isSharedWidget:true}),false);
+  assert.equal(canRoomAction("OWNER","media.host.shared",{isSharedWidget:true}),false);
+  assert.equal(canRoomAction("MEMBER","control.send",{isSharedWidget:true}),false);
   assert.equal(canRoomAction("MEMBER","control.send",{isSharedWidget:false}),false);
 });

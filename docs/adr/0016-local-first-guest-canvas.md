@@ -4,6 +4,7 @@
 - Date: 2026-11-22
 - Owners: Cubics product and security
 - Related: [ADR-0001](0001-desktop-cloud-trust-boundary.md), [ADR-0009](0009-in-app-guest-auth.md), [ADR-0013](0013-heavy-site-motion-isolation.md)
+- Superseded in part by [ADR-0018](0018-free-first-tab-streaming-transport.md): collaborative Shared tabs are retired; only Personal and streaming tabs remain.
 
 ## Context
 

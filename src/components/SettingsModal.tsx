@@ -3,13 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useUser } from "@clerk/nextjs";
-import { Bell, CalendarDays, Clock3, Mail, Settings2, ShieldCheck, UserRound, X } from "lucide-react";
+import { Bell, CalendarDays, Clock3, Mail, Settings2, ShieldCheck, Sparkles, UserRound, X } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { AccountSettings } from "@/components/AccountSettings";
+import { AiSettings } from "@/components/AiSettings";
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
+  /** Open directly on a section (e.g. the chat's "Add key" action). */
+  initialSection?: "ai";
 }
 
 const SECTIONS = [
@@ -25,11 +28,13 @@ const SECTIONS = [
     description: "Choose the emails you receive from Cubics." },
   { id: "schedules", label: "Schedules", group: "General", icon: CalendarDays,
     description: "Keep your workspace routines in one place." },
+  { id: "ai", label: "AI keys", group: "General", icon: Sparkles,
+    description: "Bring your own AI provider key for AI chat." },
 ] as const;
 
 type SectionId = typeof SECTIONS[number]["id"];
 
-export function SettingsModal({ open, onClose }: SettingsModalProps) {
+export function SettingsModal({ open, onClose, initialSection }: SettingsModalProps) {
   const { isLoaded, user } = useUser();
   const [section, setSection] = useState<SectionId>("account");
   const accountButton = useRef<HTMLButtonElement>(null);
@@ -38,14 +43,14 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
   useEffect(() => {
     if (!open) return;
-    setSection("account");
+    setSection(initialSection ?? "account");
     const opener = document.activeElement as HTMLElement | null;
     const frame = requestAnimationFrame(() => accountButton.current?.focus());
     return () => {
       cancelAnimationFrame(frame);
       if (opener?.isConnected) opener.focus();
     };
-  }, [open]);
+  }, [open, initialSection]);
 
   return (
     <Modal open={open} onClose={onClose} ariaLabel="Settings" size="settings" flush>
@@ -90,7 +95,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <div className="settings-signed-out">
                 <header className="settings-section-header">
                   <h2 id="account-settings-title" className="text-h2 text-fg">Account</h2>
-                  <p className="text-small text-fg-muted">Sign in or create an account to see your spaces across devices and use Live and Shared tabs. Home is always your device-local canvas; signing in shows your account&apos;s spaces in the top-right menu, and local spaces stay on this device.</p>
+                  <p className="text-small text-fg-muted">Sign in or create an account to see your spaces across devices and use tab streaming. Home is always your device-local canvas; signing in shows your account&apos;s spaces in the top-right menu, and local spaces stay on this device.</p>
                 </header>
                 <div className="settings-signed-out-actions">
                   <Link href="/sign-in" className="btn btn-primary">Sign in</Link>
@@ -99,7 +104,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               </div>
             )}
           </section>
-          {section !== "account" && (
+          <section id="settings-ai" className="settings-panel" hidden={section !== "ai"} aria-labelledby="ai-settings-title">
+            <AiSettings />
+          </section>
+          {section !== "account" && section !== "ai" && (
             <section id="settings-placeholder" className="settings-panel" aria-labelledby="settings-placeholder-title">
               <header className="settings-section-header">
                 <h2 id="settings-placeholder-title" className="text-h2 text-fg">{selected.label}</h2>

@@ -160,6 +160,9 @@
       transition-colors duration-150 hover:bg-hover;
   }
   .menu-item-danger { @apply text-danger hover:bg-danger-soft; }
+  /* Permission-gated items stay visible but inert (e.g. owner-only space actions). */
+  .menu-item:disabled { cursor: default; opacity: 0.45; }
+  .menu-item:disabled:hover { background: transparent; }
   .menu-label { @apply px-3 py-1 text-caption text-fg-subtle; }
 
   /* Canvas chat: monochrome neutral tokens only. */
@@ -168,6 +171,21 @@
   /* Closed/unfocused: keep the frame's footprint but drop its surface. */
   .chat-panel-idle { @apply border-transparent shadow-none bg-transparent; }
   .chat-heading { @apply text-caption text-fg-muted; margin-bottom: 12px; }
+  .chat-heading-row { @apply flex items-center gap-2; margin-bottom: 12px; }
+  .chat-heading-row .chat-heading { margin-bottom: 0; }
+  .chat-mode-switch {
+    @apply rounded-sm text-fg-muted;
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; flex-shrink: 0;
+  }
+  .chat-mode-switch:hover { @apply bg-hover text-fg; }
+  .chat-mode-switch[aria-pressed="true"] { color: var(--color-accent-ink); }
+  .chat-ai-row { @apply flex items-center gap-2; }
+  .chat-ai-select {
+    @apply bg-transparent border border-line rounded-sm text-caption text-fg-muted outline-none;
+    flex: 1; min-width: 0; height: 28px; padding: 0 8px;
+  }
+  .chat-ai-select:focus { border-color: var(--color-line-strong); }
   .chat-history { display: flex; flex-direction: column; gap: 16px; max-height: 40vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; }
   .chat-history::-webkit-scrollbar { width: 4px; background: transparent; }
   .chat-history::-webkit-scrollbar-track, .chat-history::-webkit-scrollbar-thumb, .chat-history::-webkit-scrollbar-corner { background: transparent; }
@@ -257,11 +275,13 @@
   /* Brand drop shadow (same as the search bar) for bare HUD icons. */
   .hud-shadow { filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.08)); }
 
-  /* Glassmorphism for floating chrome only (documented exception in BRAND.md):
-     the HUD search bar/tooltips and the room chat panel/composer. Radius stays
-     at 8px and the shadow at one soft layer. Idle chat drops the surface. */
+  /* Glassmorphism, one recipe for every floating surface (documented in
+     BRAND.md): HUD chrome, menus/autosuggestions, modal dialogs and the room
+     chat. The HUD search bar is the reference. Radius stays 8px here; modals
+     keep their 12px shell. Idle chat drops the surface. */
   .hud-glass,
   .app-tooltip,
+  .menu,
   .chat-panel:not(.chat-panel-idle),
   .chat-composer {
     background: rgba(255, 255, 255, 0.6);
@@ -308,7 +328,7 @@
     background: rgba(0, 0, 0, 0.08);
   }
   @media (prefers-reduced-transparency: reduce) {
-    .hud-glass, .app-tooltip, .chat-panel:not(.chat-panel-idle), .chat-composer {
+    .hud-glass, .app-tooltip, .menu, .chat-panel:not(.chat-panel-idle), .chat-composer {
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
       background: var(--color-canvas);
@@ -666,14 +686,27 @@
     align-items: center;
     justify-content: center;
     padding: 1rem;
-    background: var(--color-overlay);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
-    animation: fadeIn var(--duration) ease;
+    background: transparent;
   }
   .modal {
     @apply flex flex-col w-full max-h-[85vh] overflow-hidden bg-canvas border border-line rounded-lg shadow-md;
     animation: slideUp var(--duration) ease;
+  }
+  /* The modal is a floating surface too: same search-bar glass recipe, but it
+     keeps its 12px shell radius and 1px border width. */
+  .modal {
+    background: rgba(255, 255, 255, 0.6);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    border-color: rgba(255, 255, 255, 0.6);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .modal {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      background: var(--color-canvas);
+    }
   }
   .modal-backdrop-search {
     align-items: flex-start;
@@ -689,7 +722,17 @@
   .modal-md { max-width: 480px; }
   .modal-lg { max-width: 640px; }
   .modal-wide { max-width: 960px; height: 80vh; }
-  .modal-settings { position: relative; max-width: 880px; height: min(640px, 85dvh); }
+  /* Settings is an opaque workspace, not a floating glass surface. */
+  .modal-settings {
+    position: relative;
+    max-width: 880px;
+    height: min(640px, 85dvh);
+    background: var(--color-canvas);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--color-line);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  }
   .modal-settings > .modal-body-flush { overflow: hidden; }
   .modal-header { @apply flex items-center justify-between gap-3 px-5 py-4 border-b border-line; }
   .modal-body { @apply flex-1 min-h-0 overflow-y-auto p-5; }
@@ -773,13 +816,13 @@
 
   /* === Canvas / widgets ================================================ */
   .react-rnd { position: absolute; }
+  /* Only a moved tab blanks (instead of the old still). Pan, zoom and WASD keep
+     live content; resize never gets `.dragging`, so its page reflows live. */
   .react-rnd.dragging iframe,
   .react-rnd.dragging webview,
   .react-rnd.dragging video { visibility: hidden; pointer-events: none; }
-  /* An uncached Personal tab has no snapshot to show, so keep its content
-     visible while dragging instead of leaving an empty/grey body. */
-  .react-rnd.dragging [data-camera-guest="true"]:not([data-camera-preview="true"]) webview,
-  .react-rnd.dragging [data-camera-guest="true"][data-preview-stale="true"] webview { visibility: visible; }
+  .react-rnd.dragging .widget-card-body { background: var(--color-surface); }
+  .react-rnd.dragging [data-camera-guest="true"] .bg-black { background: var(--color-surface); }
   .canvas-interactive iframe,
   .canvas-interactive webview,
   .canvas-interactive video { pointer-events: none !important; }
@@ -813,15 +856,36 @@
   }
   .widget-card-header {
     @apply flex items-center gap-2 px-3 py-1.5 shrink-0 min-h-[34px] select-none z-[2]
-      bg-surface border-b border-line cursor-grab active:cursor-grabbing;
+      bg-surface border-b border-line cursor-default;
   }
-  .camera-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top left; opacity: 0; pointer-events: none; }
-  /* Suppress only guests that actually have a snapshot. A tab without one keeps
-     its live surface during motion (content, never a grey placeholder). */
-  [data-preview-dragging="true"][data-camera-guest="true"][data-camera-preview="true"]:not([data-preview-stale="true"]) webview,
-  [data-camera-moving="true"] [data-camera-guest="true"][data-camera-preview="true"]:not([data-preview-stale="true"]) webview { display: none !important; pointer-events: none; }
-  [data-preview-dragging="true"][data-camera-preview="true"]:not([data-preview-stale="true"]) .camera-preview,
-  [data-camera-moving="true"] [data-camera-preview="true"]:not([data-preview-stale="true"]) .camera-preview { opacity: 1; }
+  /* Circular live control, right of a tab's URL field. Grey when off; a click
+     starts hosting (red). Disabled while someone else hosts or on private tabs. */
+  .live-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 9999px;
+    border: 1px solid var(--color-line-strong);
+    background: transparent;
+    cursor: pointer;
+    transition: border-color 150ms ease;
+  }
+  .live-toggle .live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    background: var(--color-fg-subtle);
+    transition: background-color 150ms ease;
+  }
+  .live-toggle:hover { border-color: var(--color-fg-muted); }
+  .live-toggle:hover .live-dot { background: var(--color-fg-muted); }
+  .live-toggle.is-live { border-color: var(--color-danger); }
+  .live-toggle.is-live .live-dot { background: var(--color-danger); }
+  .live-toggle:disabled { opacity: 0.45; cursor: default; }
+  .live-toggle:disabled:hover { border-color: var(--color-line-strong); }
+  .live-toggle:disabled:hover .live-dot { background: var(--color-fg-subtle); }
   .widget-card-body { @apply flex-1 relative min-h-0 overflow-hidden; }
   .widget-drag-placeholder {
     @apply hidden w-full h-full bg-surface items-center justify-center;

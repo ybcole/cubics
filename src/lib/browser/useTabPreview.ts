@@ -61,6 +61,13 @@ export function captureVisibleSnapshots(budgetMs = INSTANT_BUDGET_MS): Promise<v
   return batch;
 }
 const CAPTURE_TIMEOUT_MS = 1500;
+/** Pointerdown -> drag can take a few frames; allow a fresh drag still to land
+ * mid-gesture. If it cannot, the tab stays live instead of freezing an old frame. */
+const DRAG_REFRESH_BUDGET_MS = 1200;
+/** PREVIEW_FRESH_MS: a snapshot older than this is never shown as a frozen drag
+ * still; the live guest is used instead (frozen-but-wrong is worse than live). */
+const PREVIEW_FRESH_MS = 2000;
+const previewAges = new WeakMap<Element, number>();
 const CAPTURE_BACKOFF_MS = 4000;
 const ASPECT_TOLERANCE = 0.05;
 /** Bound main-thread PNG encode cost while staying much sharper than 1x. */
@@ -94,7 +101,9 @@ function captureWithTimeout(guest: PreviewGuest, signal: AbortSignal): Promise<N
 
 export async function prepareGuestPreview(guest: PreviewGuest, signal: AbortSignal, maxPixels = MAX_PREVIEW_PIXELS, immediate = false): Promise<PreparedPreview> {
   if (signal.aborted || !guest.isConnected) throw new Error("Guest not ready");
-  if (performance.now() < captureBackoffUntil) throw new Error("Preview backoff");
+  // A drag-initiated exact capture must still be attempted after an earlier
+  // background readback timed out; the caller aborts it within its own budget.
+  if (!immediate && performance.now() < captureBackoffUntil) throw new Error("Preview backoff");
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
   if (Number.isFinite(guest.clientWidth) && Number.isFinite(guest.clientHeight) &&
       (guest.clientWidth <= 0 || guest.clientHeight <= 0 || guest.clientWidth * guest.clientHeight * dpr * dpr > 16_000_000)) {
@@ -103,11 +112,19 @@ export async function prepareGuestPreview(guest: PreviewGuest, signal: AbortSign
   const layout = guest.parentElement;
   const startWidth = layout?.clientWidth ?? guest.clientWidth;
   const startHeight = layout?.clientHeight ?? guest.clientHeight;
+  // An instant capture may deliberately straddle the pointerdown -> drag
+  // transition: it starts while the guest is still live and finishes after
+  // CSS has hidden it. Only captures that START during a drag are rejected.
+  const startedDuringDrag = !!guest.closest?.('[data-preview-dragging="true"]');
+  const initialWidth = guest.clientWidth, initialHeight = guest.clientHeight;
   const inputEpoch = canvasWork.epoch;
   const image = await captureWithTimeout(guest, signal);
   if (signal.aborted || !guest.isConnected) throw new Error("Preview canceled");
   const nativeSize = image.getSize();
-  const elementWidth = guest.clientWidth, elementHeight = guest.clientHeight;
+  // A drag-initiated capture may finish after CSS hid the guest (clientWidth 0);
+  // keep the geometry measured when the capture started.
+  const elementWidth = guest.clientWidth > 0 ? guest.clientWidth : initialWidth;
+  const elementHeight = guest.clientHeight > 0 ? guest.clientHeight : initialHeight;
   const body = guest.parentElement;
   const containerWidth = body?.clientWidth ?? elementWidth;
   const containerHeight = body?.clientHeight ?? elementHeight;
@@ -116,9 +133,9 @@ export async function prepareGuestPreview(guest: PreviewGuest, signal: AbortSign
     // tab stays live (data-preview-live) until this image lands. Only a layout
     // change (resize/reflow) invalidates the pixels, not the camera transform.
     if (Number.isFinite(elementWidth) && elementWidth <= 0) throw new Error("Preview guest hidden");
-    if (startWidth !== (layout?.clientWidth ?? guest.clientWidth) ||
-        startHeight !== (layout?.clientHeight ?? guest.clientHeight) ||
-        guest.closest?.('[data-preview-dragging="true"]')) throw new Error("Preview geometry changed");
+    if (startWidth !== (layout?.clientWidth ?? initialWidth) ||
+        startHeight !== (layout?.clientHeight ?? initialHeight) ||
+        startedDuringDrag) throw new Error("Preview geometry changed");
   } else if (canvasWork.epoch !== inputEpoch ||
              guest.closest?.('[data-camera-moving="true"], [data-preview-dragging="true"]')) {
     // Motion can start while a background readback is in flight; the guest is
@@ -182,6 +199,24 @@ export async function prepareGuestPreview(guest: PreviewGuest, signal: AbortSign
   });
 }
 
+/** True when this element's last published snapshot is recent enough to stand in
+ * for the live guest during a drag. */
+export function isPreviewFresh(element: Element | null, maxAgeMs = PREVIEW_FRESH_MS): boolean {
+  if (!element) return false;
+  const at = previewAges.get(element);
+  return typeof at === "number" && performance.now() - at <= maxAgeMs;
+}
+
+/** Refresh one tab's snapshot at drag start (before CSS hides the live guest),
+ * bounded so a slow readback is abandoned and the prepared snapshot stays. */
+export function captureInstantSnapshot(element: Element, budgetMs = DRAG_REFRESH_BUDGET_MS): Promise<boolean> {
+  const run = instantHandlers.get(element as HTMLElement);
+  if (!run) return Promise.resolve(false);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), budgetMs);
+  return run(controller.signal).catch(() => false).finally(() => window.clearTimeout(timer));
+}
+
 /** Private, in-memory previews exist only for an authorized, mounted guest. */
 export function useTabPreview(container: RefObject<HTMLDivElement | null>, guest: RefObject<PreviewGuest | null>,
   scope: string | null, ready: boolean): string | null {
@@ -206,6 +241,11 @@ export function useTabPreview(container: RefObject<HTMLDivElement | null>, guest
       else element.removeAttribute("data-preview-stale");
     };
     const record = previews.register((signal, maxPixels, immediate) => prepareGuestPreview(frame, signal, maxPixels, immediate), image => {
+      if (image) {
+        previewAges.set(element, performance.now());
+        // A fresh frame landed: the live-guest fallback can end.
+        element.removeAttribute("data-preview-live");
+      } else previewAges.delete(element);
       capturedSize.current = image && image.containerWidth > 0 && image.containerHeight > 0
         ? { width: image.containerWidth, height: image.containerHeight } : null;
       const next = image ? { scope, url: image.url } : null;
@@ -223,8 +263,11 @@ export function useTabPreview(container: RefObject<HTMLDivElement | null>, guest
           rect.top >= window.innerHeight || rect.left >= window.innerWidth) return Promise.resolve(false);
       element.setAttribute("data-preview-live", "true");
       return record.instant(signal, INSTANT_MAX_PIXELS).then(ok => {
-        if (ok) element.removeAttribute("data-preview-live");
+        element.removeAttribute("data-preview-live");
         return ok;
+      }, error => {
+        element.removeAttribute("data-preview-live");
+        throw error;
       });
     };
     instantHandlers.set(element, instant);

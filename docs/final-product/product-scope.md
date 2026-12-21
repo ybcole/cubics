@@ -12,7 +12,7 @@ Cubics is a **desktop-first spatial browser workspace**: an infinite, persistent
 2. Create/join/leave/manage private spaces with roles, memberships, invitations, and discoverable navigation.
 3. Add personal web tabs, navigate through arbitrary normal websites, pan and zoom around them, drag/resize, and return to the **exact running tab** after it leaves the viewport while the application remains healthy.
 4. Use a Live tab to share an authorized host's browser feed; stop/pause, see audience, manage audio and permissions.
-5. Use a Shared tab with a single explicit controller lease; request/release control, host override, and safe host-disconnect recovery.
+5. Stream a tab to authorized viewers with a bounded host uplink and pause/resume; streaming is view-only and needs no media server. Collaborative Shared tabs and remote control are retired (ADR-0018), with host-disconnect recovery preserved.
 6. Collaborate in real time with persistent widget placement, ephemeral cursors/presence, saved chat, and reliable disconnect/reconnect reconciliation.
 7. Keep camera/selection/navigation local to the user; open the collapsed rail by left-edge dwell if hidden, with keyboard access.
 8. Recover cached canvas structure and queued work offline; distinguish unreachable websites and livestreams from an available local workspace.

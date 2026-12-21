@@ -11,7 +11,8 @@ const memberRooms = {
 };
 const owners = { alpha: "alice", beta: "bob" };
 const widgetOwners = { "alpha-widget": "alice", "charlie-widget": "charlie", "beta-widget": "bob" };
-const widgetModes = { "alpha-widget": "live", "charlie-widget": "shared", "beta-widget": "shared" };
+// "collab" marks a retired Shared widget: it must receive no media grant.
+const widgetModes = { "alpha-widget": "live", "charlie-widget": "live", "beta-widget": "collab" };
 
 // Commands are scoped to this test-only child process, not exposed over HTTP.
 process.stdin.setEncoding("utf8");
@@ -45,13 +46,12 @@ const { httpServer } = createRealtimeServer({
     if (widgetId && !widgetOwners[widgetId]) return false;
     const mode = widgetModes[widgetId];
     if (["media.view", "media.host.live", "media.host.shared", "control.send"].includes(action)) {
-      if (!mode) return false;
-      if (action === "media.host.live" && mode !== "live") return false;
-      if (["media.host.shared", "control.send"].includes(action) && mode !== "shared") return false;
+      // Only a persisted streaming widget carries a media grant; retired
+      // collaborative tabs and legacy kinds get nothing.
+      if (mode !== "live") return false;
     }
     return canRoomAction(role, action, {
       ownsWidget: widgetOwners[widgetId] === userId,
-      isSharedWidget: mode === "shared",
     });
   },
   membershipRecheckMs: 250,

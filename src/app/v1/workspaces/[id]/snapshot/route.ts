@@ -31,7 +31,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         id: widget.id,
         workspaceId: id,
         kind: widget.type === "live-tab" ? "live" :
-          widget.type === "shared-browser" ? "shared" : "personal",
+          widget.type === "live-tab" ? "streaming" : "personal",
         title: visible.title,
         geometry: { x:widget.x, y:widget.y, width:widget.w, height:widget.h, zIndex:0 },
         version: null,

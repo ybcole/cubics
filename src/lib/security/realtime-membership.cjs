@@ -24,19 +24,32 @@ async function getRoomRole(userId, roomId, { env = process.env, fetchImpl = fetc
     url = serviceOrigin(env) + "/api/internal/realtime/membership";
   } catch { throw new MembershipAuthorityError("MEMBERSHIP_CONFIG", false); }
   let response;
-  try { response = await fetchImpl(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Cubics-Internal-Service-Token": token,
-    },
-    body: JSON.stringify({
-      userId, roomId,
-      ...(action === undefined ? {} : { action, widgetId }),
-    }),
-    redirect: "error",
-    signal: AbortSignal.timeout(4000),
-  }); } catch { throw new MembershipAuthorityError("AUTHORITY_UNAVAILABLE", true); }
+  // One short retry: a busy connection pool can make a single authority call
+  // time out, and dropping a live host for that is worse than a 150ms wait.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      response = await fetchImpl(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Cubics-Internal-Service-Token": token,
+        },
+        body: JSON.stringify({
+          userId, roomId,
+          ...(action === undefined ? {} : { action, widgetId }),
+        }),
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      });
+      break;
+    } catch {
+      if (attempt === 0) {
+        await new Promise(resolve => setTimeout(resolve, 150));
+        continue;
+      }
+      throw new MembershipAuthorityError("AUTHORITY_UNAVAILABLE", true);
+    }
+  }
   if (!response.ok) {
     throw new MembershipAuthorityError(
       [401, 403].includes(response.status) ? "SERVICE_AUTH_FAILED" : "AUTHORITY_HTTP_ERROR",

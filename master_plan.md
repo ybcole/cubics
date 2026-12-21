@@ -49,7 +49,7 @@ Cubics Cloud — free-first, upgrade providers in place (ADR-0008)
 ├── Supabase PostgreSQL + Prisma (canonical durable domain model)
 ├── Supabase private Realtime Broadcast/Presence (ephemeral and commit hints)
 ├── Clerk identity (verified session tokens / Supabase third-party JWT)
-├── LiveKit SFU (voice and Live/Shared audio/video)
+├── Direct P2P tab streaming (default, no media server); LiveKit SFU for voice and optional scale tier
 ├── Managed object storage (authorized avatars and attachments)
 └── Operations: TLS, protected secrets, observability, backups and signed updates
 ```
@@ -63,7 +63,7 @@ Cubics Cloud — free-first, upgrade providers in place (ADR-0008)
 | Workspace membership, geometry and versions | Vercel authenticated API + Supabase PostgreSQL | Unvalidated Realtime Broadcast / Socket.IO payload |
 | Presence, transient cursors, drag preview | Supabase private Realtime channels with Clerk JWT/RLS | Permanent database log |
 | Session host/controller leases | Authenticated API + durable authority; dedicated coordination only if warranted at scale | Client Broadcast or untrusted client IDs |
-| Media subscription, video transport, voice | LiveKit integration | Supabase Realtime / Socket.IO binary frames |
+| Tab streaming, media subscription, voice | Direct P2P transport (default) with authorized SDP/ICE relay; LiveKit SFU for voice/scale (§ADR-0018) | Supabase Realtime / Socket.IO binary frames |
 | Offline operations and recovery snapshots | Local SQLite and server revision log | Unsynced in-memory React state |
 | Server-only secrets | Server-side managed secret store | Desktop binary, client JS or browser partition |
 
@@ -71,7 +71,7 @@ Cubics Cloud — free-first, upgrade providers in place (ADR-0008)
 
 - **Electron** with Chromium, isolated profiles and a privileged main-process browser manager. Prototype **WebContentsView** and migrate behind an adapter after parity, because it is native and offers direct lifecycle control, but **native views do not live inside the DOM**: exact overlay, clipping and camera behavior must be proven. The current `<webview>` path stays behind a temporary feature flag until verified, then is retired.
 - **React / TypeScript / Next.js** for the UI and a separately hosted API; upgrade to supported releases. The packaged desktop already loads a pinned hosted HTTPS origin; local Next is a development workflow. Distributed clients must not ship or run privileged local database/server authority.
-- **Free-first target: Vercel** Next.js UI/versioned authenticated API (Hobby for personal non-commercial development, Pro before commercial use), **Supabase PostgreSQL + Prisma** durable cloud state and **private Supabase Realtime** ephemeral presence/commit hints, **Clerk** identity/third-party JWT, **LiveKit Cloud SFU** for audio/video, **SQLite** local cache and sync log. Same managed projects upgrade to paid plans; Electron personal browsing stays local. The existing Socket.IO service is a **temporary compatibility fallback** only. Introduce a dedicated actor/coordination tier at measured scale if required by lease/control semantics; no Redis dependency for free-first hosting. See [ADR-0008](docs/adr/0008-free-first-upgrade-path.md). Use Zustand or similarly small UI stores.
+- **Free-first target: Vercel** Next.js UI/versioned authenticated API (Hobby for personal non-commercial development, Pro before commercial use), **Supabase PostgreSQL + Prisma** durable cloud state and **private Supabase Realtime** ephemeral presence/commit hints, **Clerk** identity/third-party JWT, **direct P2P tab streaming** (free default, [ADR-0018](docs/adr/0018-free-first-tab-streaming-transport.md)) with optional **self-hosted LiveKit OSS** for audio/video and scale, **SQLite** local cache and sync log. Same managed projects upgrade to paid plans; Electron personal browsing stays local. The existing Socket.IO service is a **temporary compatibility fallback** only. Introduce a dedicated actor/coordination tier at measured scale if required by lease/control semantics; no Redis dependency for free-first hosting. See [ADR-0008](docs/adr/0008-free-first-upgrade-path.md). Use Zustand or similarly small UI stores.
 - **Custom camera/spatial engine** using requestAnimationFrame, world-coordinate geometry, a spatial index and bounded native-view updates; `react-rnd` may remain where it meets interaction/parity requirements. Do not blanket-rewrite working components without failing a contract.
 - **One monorepo**, target boundaries `apps/desktop`, `apps/web`, `apps/api`, `services/realtime` (compatibility/adapter code, not a required paid always-on server), `packages/{canvas,browser-contracts,collaboration,ui,database}`; these are code-ownership boundaries, **not** a mandate for many separately deployed microservices.
 - **Out of scope for this GA:** full arbitrary DOM/JS-state persistence after crash, implicit screen sharing, platform-agnostic migration of logged-in browser processes, generic CRDTs for all data, custom SFU/media stack, browser automation engine, mobile-native clients, and unqualified Linux support.
@@ -285,6 +285,12 @@ Establish a repeatable midrange macOS and Windows reference-device matrix early 
 - **M05.06** Provide profile sign-out, data clearing, retention, export/delete, and account-switching controls.
 - **M05.07** Keep OS-protected secrets out of ordinary synced workspace records and unencrypted local preferences.
 - **M05.08** Test two Cubics accounts, multiple workspaces, cookies, shared-control interactions, and device restart for data isolation.
+- **M05.09** Keep BYOK AI provider keys OS-encrypted in the desktop main process only; never expose them to the renderer, sockets or Cubics cloud.
+- **M05.10** Keep AI chat threads device-local; call only allowlisted provider endpoints from main with bounded payloads and no server proxy.
+- **M05.11** Persist account-scoped AI chat text in PostgreSQL with Clerk-scoped queries, RLS defense-in-depth, a rolling 200-message window and a 100-chat cap; never store keys or provider parameters.
+- **M05.12** Provide new-chat and saved-chat history controls, automatic naming, and account-scoped deletion; keep space chat separate and AI text out of the realtime service.
+- **M05.13** Support OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and SSRF-guarded custom HTTPS endpoints in BYOK settings; keep keys main-only and never log them.
+- **M05.14** Validate BYOK keys on save, fetch provider model lists, stream replies for every supported style and retry 429/5xx with bounded backoff.
 
 **Exit criteria (both mandatory):**
 
@@ -620,15 +626,15 @@ Establish a repeatable midrange macOS and Windows reference-device matrix early 
 
 ### Milestone 18 — LiveKit media, streaming budgets, audio, and capture lifecycle
 
-**Current implementation (2026-11-21): Partial.** LiveKit viewer/publisher grants, native tab capture/fallback, simulcast/dynacast, visibility-based subscribe tiers, posters and viewer-driven capture. **To finish:** Background audio/device UX, dynamic measured media budgets, quality/network/codec tests and deployed revocation/webhook qualification. [Audit/evidence](docs/milestones/STATUS_2026-11-21.md#m18).
+**Current implementation (2026-12-17): Partial.** Direct P2P tab streaming is the free default (no media server; server-authorized SDP/ICE relay, bounded host uplink), with LiveKit retained as an optional SFU scale tier; collaborative Shared tabs and remote input are retired ([ADR-0018](docs/adr/0018-free-first-tab-streaming-transport.md)). Native tab capture/fallback, simulcast/dynacast, visibility-based subscribe tiers and posters remain. **To finish:** Background audio/device UX, dynamic measured media budgets, two-machine NAT/TURN and quality/codec tests, and deployed revocation/webhook qualification. [Audit/evidence](docs/milestones/STATUS_2026-11-21.md#m18).
 
 **Phase:** Media · **Dependencies:** 03, 06, 15 · **Tracking ID:** M18
 
-**Objective:** Use one host capture and selective subscriber delivery rather than an uncontrolled mesh.
+**Objective:** Use one host capture and the cheapest authorized delivery: direct peer connections by default, an SFU only when a room needs fan-out.
 
 **Required work:**
 
-- **M18.01** Retain LiveKit as the SFU; ensure hosted-only token signing and workspace-scoped publish/subscribe grants.
+- **M18.01** Keep LiveKit OSS as an optional SFU scale tier behind `NEXT_PUBLIC_CUBICS_TAB_TRANSPORT=sfu`; ensure hosted-only token signing and workspace-scoped publish/subscribe grants.
 - **M18.02** Capture a host's webContents or screen only while explicitly shared and needed by authorized viewers or a deliberate recording workflow.
 - **M18.03** Separate viewer subscription from host tab lifetime: off-screen viewers may unsubscribe without stopping the browser.
 - **M18.04** Budget full-quality, low-quality, and unsubscribed streams by visible pixel area, selected tab, user priority, and device capability.
@@ -636,6 +642,8 @@ Establish a repeatable midrange macOS and Windows reference-device matrix early 
 - **M18.06** Handle audio independently of video visibility; support user-intended background listening, mute, device selection, and voice controls.
 - **M18.07** Use bounded simulcast/adaptive stream parameters, capture cool-downs, and explicit pause/stop controls for CPU/GPU conservation.
 - **M18.08** Test zero/one/many viewers, slow networks, device changes, track restarts, revoked permissions, codec compatibility, and host crashes.
+- **M18.09** Stream tabs directly to authorized viewers over peer-to-peer WebRTC by default with no media server: one host capture, per-viewer connections, bounded uplink, and an ACL-checked SDP/ICE relay only.
+- **M18.10** Retire collaborative Shared tabs and remote input: creation, grants and wire events removed; legacy rows render inert and all spectator URLs stay redacted.
 
 **Exit criteria (both mandatory):**
 

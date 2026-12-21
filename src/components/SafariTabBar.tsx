@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import AddressField from "@/components/AddressField";
 export { normalizeAddress, siteLabel } from "@/components/AddressField";
 
@@ -11,6 +11,7 @@ interface SafariTabBarProps {
   onReload?: () => void;
   onNavigate?: (url: string) => void;
   onDelete: () => void;
+  /** Double-clicking the header background (never its controls) toggles this. */
   onMaximize?: () => void;
   maximized?: boolean;
   canGoBack?: boolean;
@@ -18,25 +19,32 @@ interface SafariTabBarProps {
   canReload?: boolean;
   editable?: boolean;
   placeholder?: string;
+  /** Circular live control, right of the URL field. Off = grey. */
+  live?: "off" | "on" | "unavailable";
+  onToggleLive?: () => void;
 }
 
 export default function SafariTabBar({
-  url, onBack, onForward, onReload, onNavigate, onDelete, onMaximize, maximized = false,
+  url, onBack, onForward, onReload, onNavigate, onDelete, onMaximize,
   canGoBack = true, canGoForward = true, canReload = true,
   editable = true, placeholder = "Search or enter URL",
+  live = "unavailable", onToggleLive,
 }: SafariTabBarProps) {
+  const liveDisabled = live === "unavailable" || !onToggleLive;
   return (
-    <div className="widget-card-header widget-drag-handle !grid !grid-cols-[64px_minmax(0,1fr)_64px] !gap-1.5 !px-2" aria-label="Browser controls">
-      <div className="flex items-center justify-start gap-0.5">
+    <div
+      className="widget-card-header widget-drag-handle !grid !grid-cols-[32px_minmax(0,1fr)_auto] !gap-1.5 !px-2"
+      aria-label="Browser controls"
+      onDoubleClick={(e) => {
+        // Double-clicking a control (URL field, buttons) keeps its own meaning.
+        if ((e.target as HTMLElement).closest(".tab-control")) return;
+        onMaximize?.();
+      }}
+    >
+      <div className="flex items-center justify-start">
         <button type="button" className="btn-icon-danger tab-control"
           title="Close tab" aria-label="Close tab" onClick={onDelete}>
           <X className="w-3.5 h-3.5" />
-        </button>
-        <button type="button" className="btn-icon-sm tab-control"
-          title={maximized ? "Restore tab" : "Maximize tab"}
-          aria-label={maximized ? "Restore tab" : "Maximize tab"}
-          disabled={!onMaximize} onClick={onMaximize}>
-          {maximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
         </button>
       </div>
 
@@ -55,7 +63,19 @@ export default function SafariTabBar({
           canReload={canReload} editable={editable} placeholder={placeholder} />
       </div>
 
-      <div className="flex items-center justify-end" aria-hidden />
+      <div className="flex items-center justify-end">
+        <button
+          type="button"
+          className={`live-toggle tab-control ${live === "on" ? "is-live" : ""}`}
+          disabled={liveDisabled}
+          aria-pressed={live === "on"}
+          aria-label={live === "on" ? "Stop live" : "Go live"}
+          title={liveDisabled ? "Streaming is available on streaming tabs" : live === "on" ? "Stop live" : "Go live"}
+          onClick={onToggleLive}
+        >
+          <span className="live-dot" aria-hidden />
+        </button>
+      </div>
     </div>
   );
 }

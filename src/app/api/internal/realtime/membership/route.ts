@@ -7,6 +7,81 @@ import { NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** Short-lived, in-process answers. The realtime worker already caches, but a
+ * burst can still send several requests for the same fact at once; collapsing
+ * them keeps a 5–10 connection pool from starving the rest of the app. */
+const ANSWER_TTL_MS = 2000;
+const MAX_ANSWERS = 2000;
+type Answer = { allowed: boolean; role: string | null };
+const answers = new Map<string, { until: number; value: Answer }>();
+const inflight = new Map<string, Promise<Answer>>();
+
+const WIDGET_ACTIONS = new Set([
+  "widget.create", "widget.modify", "widget.delete",
+  "media.host", "media.host.live", "media.host.shared",
+  "media.view", "control.send",
+]);
+
+function prune(now: number) {
+  for (const [key, entry] of answers) if (entry.until <= now) answers.delete(key);
+  while (answers.size > MAX_ANSWERS) answers.delete(answers.keys().next().value!);
+}
+
+async function resolveAnswer(
+  userId: string,
+  roomId: string,
+  action: string | undefined,
+  widgetId: string | undefined,
+): Promise<Answer> {
+  const needsWidget = action !== undefined && WIDGET_ACTIONS.has(action);
+  // One parallel round trip instead of sequential room -> widget queries.
+  const [room, widget] = await Promise.all([
+    prisma.room.findUnique({
+      where: { id: roomId },
+      select: {
+        ownerId: true,
+        members: { where: { userId }, take: 1, select: { role: true } },
+      },
+    }),
+    needsWidget
+      ? prisma.widget.findFirst({
+          where: { id: widgetId!, roomId },
+          select: { createdBy: true, type: true },
+        })
+      : Promise.resolve(null),
+  ]);
+
+  const role = !room ? null : room.ownerId === userId ? "OWNER" :
+    room.members[0]?.role === "ADMIN" ? "ADMIN" :
+    room.members[0] ? "MEMBER" : null;
+  let allowed = role !== null;
+  if (action !== undefined) {
+    let ownsWidget = false;
+    let legacyUnowned = false;
+    if (needsWidget) {
+      if (!widget) allowed = false;
+      else {
+        ownsWidget = widget.createdBy === userId;
+        legacyUnowned = widget.createdBy === null;
+        const isLiveWidget = widget.type === "live-tab";
+        // Only a persisted streaming widget carries a media grant. Personal
+        // widgets never do, and collaborative Shared-tab control is retired.
+        if (["media.view", "media.host.live", "media.host.shared",
+             "control.send"].includes(action) && !isLiveWidget) {
+          allowed = false;
+        }
+      }
+    }
+    allowed = allowed && canRoomAction(role, action, { ownsWidget, legacyUnowned });
+    // An incoming widget:add announces an HTTP-created widget; it is not
+    // permission to impersonate a creator and inject phantom widgets.
+    if (action === "widget.create" && !ownsWidget && !["OWNER", "ADMIN"].includes(role || "")) {
+      allowed = false;
+    }
+  }
+  return { allowed, role };
+}
+
 /**
  * Server-to-server only. The realtime service has already verified the Clerk
  * JWT; this endpoint makes PostgreSQL membership/role authoritative without
@@ -39,66 +114,44 @@ export async function POST(request: Request) {
       !userId || !roomId || userId.length > 128 || roomId.length > 128) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
-  try {
-    const room = await prisma.room.findUnique({
-      where: { id: roomId },
-      select: {
-        ownerId: true,
-        members: { where: { userId }, take: 1, select: { role: true } },
-      },
-    });
-    const role = !room ? null : room.ownerId === userId ? "OWNER" :
-      room.members[0]?.role === "ADMIN" ? "ADMIN" :
-      room.members[0] ? "MEMBER" : null;
-    let allowed = role !== null;
-    if (body.action !== undefined) {
-      const action = body.action;
-      const widgetId = body.widgetId;
-      if (typeof action !== "string" || action.length > 64) {
-        return NextResponse.json({ error: "Invalid action" }, { status: 400 });
-      }
-      let ownsWidget = false;
-      let legacyUnowned = false;
-      let isSharedWidget = false;
-      let isLiveWidget = false;
-      if (action === "widget.create" || action === "widget.modify" ||
-          action === "widget.delete" || action === "media.host" ||
-          action === "media.host.live" || action === "media.host.shared" ||
-          action === "media.view" || action === "control.send") {
-        if (typeof widgetId !== "string" || !widgetId || widgetId.length > 128) {
-          return NextResponse.json({ error: "Widget ID required" }, { status: 400 });
-        }
-        const widget = await prisma.widget.findFirst({
-          where: { id: widgetId, roomId },
-          select: { createdBy: true, type: true },
-        });
-        if (!widget) allowed = false;
-        else {
-          ownsWidget = widget.createdBy === userId;
-          legacyUnowned = widget.createdBy === null;
-          isSharedWidget = widget.type === "shared-browser";
-          isLiveWidget = widget.type === "live-tab";
-          // Personal widgets must never acquire an SFU viewing/host grant.
-          if (["media.view", "media.host.live", "media.host.shared",
-               "control.send"].includes(action) && !isLiveWidget && !isSharedWidget) {
-            allowed = false;
-          }
-          if (action === "media.host.live" && !isLiveWidget) allowed = false;
-          if (["media.host.shared", "control.send"].includes(action) && !isSharedWidget) {
-            allowed = false;
-          }
-        }
-      }
-      allowed = allowed && canRoomAction(role, action, {
-        ownsWidget, legacyUnowned, isSharedWidget,
-      });
-      // An incoming widget:add is an announcement of an HTTP-created widget,
-      // not permission to impersonate a creator and inject phantom widgets.
-      if (action === "widget.create" && !ownsWidget && !["OWNER", "ADMIN"].includes(role || "")) {
-        allowed = false;
-      }
+
+  let action: string | undefined;
+  let widgetId: string | undefined;
+  if (body.action !== undefined) {
+    if (typeof body.action !== "string" || !body.action || body.action.length > 64) {
+      return NextResponse.json({ error: "Invalid action" }, { status: 400 });
     }
-    return NextResponse.json({ allowed, role }, {
+    action = body.action;
+    if (WIDGET_ACTIONS.has(action as string)) {
+      if (typeof body.widgetId !== "string" || !body.widgetId || body.widgetId.length > 128) {
+        return NextResponse.json({ error: "Widget ID required" }, { status: 400 });
+      }
+      widgetId = body.widgetId;
+    }
+  }
+
+  const key = `${userId}\u0000${roomId}\u0000${action ?? ""}\u0000${widgetId ?? ""}`;
+  const now = Date.now();
+  const hit = answers.get(key);
+  if (hit && hit.until > now) {
+    return NextResponse.json(hit.value, { headers: { "Cache-Control": "private, no-store" } });
+  }
+
+  try {
+    let pending = inflight.get(key);
+    if (!pending) {
+      pending = resolveAnswer(userId, roomId, action, widgetId);
+      inflight.set(key, pending);
+    }
+    let value: Answer;
+    try {
+      value = await pending;
+    } finally {
+      inflight.delete(key);
+    }
+    answers.set(key, { until: Date.now() + ANSWER_TTL_MS, value });
+    prune(Date.now());
+    return NextResponse.json(value, {
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch {

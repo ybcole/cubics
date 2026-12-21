@@ -2,14 +2,13 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { Widget } from "@/types";
-import { useTabPreview, type PreviewGuest } from "@/lib/browser/useTabPreview";
 import { useGuestPartition } from "@/lib/browser/useGuestPartition";
 import { observeColdGuest } from "@/lib/canvas/visibility";
 import SafariTabBar from "@/components/SafariTabBar";
 
 const isElectron = typeof window !== "undefined" && Boolean(window.cubics?.isElectron);
 
-interface WebviewElement extends PreviewGuest {
+interface WebviewElement extends HTMLElement {
   goBack(): void;
   goForward(): void;
   canGoBack(): boolean;
@@ -27,11 +26,18 @@ interface PersonalTabViewProps {
   onMaximize?: () => void;
   maximized?: boolean;
   isDragging?: boolean;
+  /** Turn this tab into a Live tab at its current URL (shares the page). */
+  onGoLive?: (url: string) => void;
 }
 
-function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = false, isDragging = false }: PersonalTabViewProps) {
+function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = false, isDragging = false, onGoLive }: PersonalTabViewProps) {
   const frameRef = useRef<WebviewElement | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  // The guest must be told its new pixel size whenever the card changes size
+  // (free resize, fullscreen, window resize). Percentages alone can leave the
+  // embedded page at its previous viewport, so feed explicit layout pixels.
+  const [guestBox, setGuestBox] = useState<{ width: number; height: number } | null>(null);
   const [hasEnteredViewport, setHasEnteredViewport] = useState(false);
   const [guestAdmitted, setGuestAdmitted] = useState(false);
   const [ready, setReady] = useState(false);
@@ -41,9 +47,30 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [history, setHistory] = useState({ back: false, forward: false });
-  const previewScope = userId && partition && guestAdmitted ? `${userId}:${partition}:${generation}:${widget.id}` : null;
-  const previewUrl = useTabPreview(containerRef, frameRef, previewScope, ready);
 
+  useEffect(() => {
+    const node = stageRef.current;
+    if (!node) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      // clientWidth/clientHeight are layout pixels; they ignore the canvas
+      // camera transform, so zooming never resizes the page inside.
+      const width = Math.round(node.clientWidth);
+      const height = Math.round(node.clientHeight);
+      if (!width || !height) return;
+      setGuestBox(prev => prev && prev.width === width && prev.height === height
+        ? prev : { width, height });
+    };
+    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(measure); };
+    measure();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, []);
   // The personal URL is private device state, not the cloud Widget.url.
   useEffect(() => {
     let cancelled = false;
@@ -142,8 +169,15 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
     else frame.reload();
   }, [ready]);
 
+  // Personal tabs can switch to Live (same box, broadcasts the page).
+  const canGoLive = !!onGoLive && !!currentUrl && currentUrl !== "about:blank";
+
   return (
-    <div ref={containerRef} className="widget-card h-full flex flex-col" data-camera-guest="true" data-preview-dragging={isDragging ? "true" : undefined} data-camera-preview={previewUrl ? "true" : undefined}>
+    <div
+      ref={containerRef}
+      className="widget-card h-full flex flex-col"
+      data-camera-guest="true"
+    >
       <SafariTabBar
         url={currentUrl}
         onBack={() => navigate("back")}
@@ -158,37 +192,44 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
         canReload={ready}
         editable={isElectron && !!partition && !!userId && !loading}
         placeholder="Search or enter URL"
+        live={canGoLive ? "off" : "unavailable"}
+        onToggleLive={canGoLive ? () => onGoLive?.(currentUrl) : undefined}
       />
       {error && <p className="text-caption text-danger px-2 py-1" role="alert">{error}</p>}
-      <div className="widget-card-body flex-1 min-h-0">
+      <div className="widget-card-body flex-1 min-h-0 flex flex-col">
         {isElectron ? (
-          guestAdmitted && hasEnteredViewport && partition && srcUrl && srcUrl !== "about:blank" ? (
-            <webview
-              key={partition + ":" + generation}
-              ref={frameRef as any}
-              data-widget-id={widget.id}
-              src={srcUrl}
-              partition={partition}
-              className="w-full h-full border-0"
-              style={{ display: "inline-flex" }}
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center bg-surface px-3">
-              <span className="text-small text-fg-muted">
-                {loading ? "Unlocking private tab..." : srcUrl && srcUrl !== "about:blank" ? "Opening tab..." : "Enter a URL above"}
-              </span>
-            </div>
-          )
+          // Same structure as a streaming tab's own page: a flexible, clipped
+          // wrapper that the guest (and its preview) fills exactly, so resizing
+          // and fullscreen reflow the page instead of pinning its old size.
+          <div ref={stageRef} className="flex-1 min-h-0 relative overflow-hidden">
+            {guestAdmitted && hasEnteredViewport && partition && srcUrl && srcUrl !== "about:blank" ? (
+              <webview
+                key={partition + ":" + generation}
+                ref={frameRef as any}
+                data-widget-id={widget.id}
+                src={srcUrl}
+                partition={partition}
+                className="w-full h-full border-0"
+                style={{
+                  display: "inline-flex",
+                  width: guestBox ? `${guestBox.width}px` : "100%",
+                  height: guestBox ? `${guestBox.height}px` : "100%",
+                }}
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center bg-surface px-3">
+                <span className="text-small text-fg-muted">
+                  {loading ? "Unlocking private tab..." : srcUrl && srcUrl !== "about:blank" ? "Opening tab..." : "Enter a URL above"}
+                </span>
+              </div>
+            )}
+          </div>
         ) : (
-          <div className="flex h-full items-center justify-center bg-surface px-3 text-center">
+          <div className="flex-1 flex items-center justify-center bg-surface px-3 text-center">
             <span className="text-small text-fg-muted">
               Personal tabs require the Cubics desktop app and secure device storage.
             </span>
           </div>
-        )}
-        {previewUrl && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={previewUrl} alt="" aria-hidden="true" draggable={false} className="camera-preview" />
         )}
       </div>
     </div>

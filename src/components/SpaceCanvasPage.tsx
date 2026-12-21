@@ -8,9 +8,6 @@ import { createRoomJoinRecovery } from "@/lib/cloud/room-join-recovery.cjs";
 import { resolveRealtimeOrigin } from "@/lib/cloud/realtime-origin";
 import { Rnd } from "react-rnd";
 import {
-  RotateCw,
-  Trash2,
-  GripVertical,
   MessageCircle,
   ArrowUp,
   ZoomIn,
@@ -20,24 +17,26 @@ import {
   MonitorOff,
   Globe,
   Camera,
-  Users,
   User,
   Copy,
   Check,
   Mic,
   MicOff,
   Edit2,
-  MonitorSmartphone } from "lucide-react";
+  MonitorSmartphone,
+  Sparkles,
+  Plus,
+  History } from "lucide-react";
 import { createPreviewMotion } from "@/lib/canvas/preview-motion";
 import { cameraDiagnostics } from "@/lib/canvas/frame-diagnostics";
 import { canvasWork } from "@/lib/canvas/deferred-work";
 import { createCameraGesture } from "@/lib/canvas/camera-gesture";
 import { cameraForTab, canNavigateCanvas, findDirectionalTab, keyDirection, tabCenter } from "@/lib/canvas/directional-navigation";
 import { createWindowCameraMotion } from "@/lib/canvas/camera-motion";
-import type { Widget } from "@/types";
+import type { AiKeyEntry, Widget } from "@/types";
+import { buildAiContext } from "@/lib/ai/context-window";
 import { Modal } from "@/components/ui/Modal";
 import { AppHeader } from "@/components/AppHeader";
-import TabShareWidget from "@/components/TabShareWidget";
 import PersonalTabView from "@/components/PersonalTabView";
 import StreamedTabView from "@/components/StreamedTabView";
 import RemoteCursors, { cursorBus } from "@/components/RemoteCursors";
@@ -87,6 +86,23 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   const [chatOpen, setChatOpen] = useState(false);
   // id -> phase for messages that are briefly shown while the chat box is closed
   const [recentChat, setRecentChat] = useState<Record<string, "shown" | "fading">>({});
+  // Space chat and AI chat are separate threads. AI messages stay on this
+  // device and are never emitted to the realtime service.
+  const [chatMode, setChatMode] = useState<"space" | "ai">("space");
+  const [aiEntries, setAiEntries] = useState<AiKeyEntry[]>([]);
+  const [aiEntryId, setAiEntryId] = useState("");
+  const [aiMessages, setAiMessages] = useState<Array<{
+    id: string; role: "user" | "assistant" | "system"; content: string; createdAt: string;
+  }>>([]);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const [aiThreads, setAiThreads] = useState<Array<{
+    id: string; title: string; createdAt: string; updatedAt: string;
+  }>>([]);
+  const [aiThreadId, setAiThreadId] = useState<string | null>(null);
+  const [aiThreadsOpen, setAiThreadsOpen] = useState(false);
+  const [aiThreadLoading, setAiThreadLoading] = useState(false);
+  const aiThreadSeq = useRef(0);
   const chatTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const chatInputRef = useRef<HTMLInputElement>(null);
   const chatListRef = useRef<HTMLDivElement>(null);
@@ -115,6 +131,9 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   // shared canvas geometry or broadcast to other members.
   const [maximizedId, setMaximizedId] = useState<string | null>(null);
   const widgetsRef = useRef<Widget[]>([]);
+  // IDs of optimistically-created tabs closed by the user before their save
+  // settled; the response handler deletes the row instead of announcing it.
+  const cancelledCreatesRef = useRef<Set<string>>(new Set());
   const [isPanningActive, setIsPanningActive] = useState(false);
   const isPanning = useRef(false);
   const panStart = useRef({ x: 0, y: 0 });
@@ -196,7 +215,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     // transform so it is never scaled (blurry header/webview) or clipped.
     world.style.transform = maximizedRef.current
       ? "none"
-      : `translate(${-x}px, ${-y}px) scale(${z})`;
+      : `translate3d(${-x}px, ${-y}px, 0) scale(${z})`;
   }, []);
 
   useEffect(() => {
@@ -492,6 +511,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   useEffect(() => {
     setChatMessages([]);
     clearRecentChat();
+
   }, [roomId, clearRecentChat]);
 
   useEffect(() => {
@@ -553,9 +573,13 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       socket.on("connect_error", (error: Error) => {
         console.error("[Cubics] Realtime authentication failed:", error.message);
       });
-      socket.on("auth:expired", () => {
-        // Refresh connection credentials via Clerk without keeping an expired
-        // socket authorized. An actual disconnect will clear stale host state.
+      socket.on("auth:expired", async () => {
+        // Renew in place. Reconnecting here would rejoin the room and flash
+        // every streaming tab back through its loading state.
+        try {
+          const token = await getToken();
+          if (token) { socket.emit("auth:refresh", { token }); return; }
+        } catch { /* fall through to a clean reconnect */ }
         socket.disconnect().connect();
       });
       socket.on("disconnect", (reason: string) => {
@@ -1007,12 +1031,208 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     scheduleSaveView();
   };
 
-  const handleSendMessage = (e: React.FormEvent) => {
+  const refreshAiEntries = useCallback(async () => {
+    if (!window.cubics?.ai) { setAiEntries([]); setAiEntryId(""); return; }
+    try {
+      const result = await window.cubics.ai.list();
+      setAiEntries(result.entries);
+      setAiEntryId((current) => result.entries.some((entry) => entry.id === current)
+        ? current : (result.entries[0]?.id ?? ""));
+    } catch { /* keep the last known list */ }
+  }, []);
+
+  useEffect(() => {
+    if (localMode || isHome) return;
+    void refreshAiEntries();
+    const onChange = () => { void refreshAiEntries(); };
+    window.addEventListener("cubics:ai-keys-changed", onChange);
+    return () => window.removeEventListener("cubics:ai-keys-changed", onChange);
+  }, [localMode, isHome, refreshAiEntries]);
+
+  useEffect(() => {
+    if (chatMode === "ai") void refreshAiEntries();
+  }, [chatMode, refreshAiEntries]);
+
+  const refreshAiThreads = useCallback(async () => {
+    if (localMode || isHome) return;
+    try {
+      const response = await fetch("/api/ai/threads", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = await response.json();
+      setAiThreads(Array.isArray(data.threads) ? data.threads : []);
+    } catch { /* keep the last known list */ }
+  }, [localMode, isHome]);
+
+  const loadAiThread = useCallback(async (id: string) => {
+    const seq = ++aiThreadSeq.current;
+    setAiThreadLoading(true);
+    setAiError("");
+    try {
+      const response = await fetch(`/api/ai/threads/${encodeURIComponent(id)}`, { cache: "no-store" });
+      if (seq !== aiThreadSeq.current) return;
+      if (response.status === 404) {
+        setAiThreadId(null);
+        setAiMessages([]);
+        return;
+      }
+      if (!response.ok) { setAiError("Could not load this chat."); return; }
+      const data = await response.json();
+      if (seq !== aiThreadSeq.current) return;
+      setAiThreadId(data.thread.id);
+      setAiMessages(Array.isArray(data.messages)
+        ? data.messages.map((message: { id: string; role: string; content: string; createdAt: string }) => ({
+            id: message.id,
+            role: message.role === "assistant" ? "assistant" as const
+              : message.role === "system" ? "system" as const : "user" as const,
+            content: message.content,
+            createdAt: message.createdAt,
+          }))
+        : []);
+    } catch {
+      if (seq === aiThreadSeq.current) setAiError("Could not load this chat.");
+    } finally {
+      if (seq === aiThreadSeq.current) setAiThreadLoading(false);
+    }
+  }, []);
+
+  const newAiChat = useCallback(async () => {
+    aiThreadSeq.current += 1;
+    setAiThreadLoading(false);
+    setAiError("");
+    try {
+      const response = await fetch("/api/ai/threads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "New chat" }),
+      });
+      if (!response.ok) { setAiError("Could not start a new chat."); return; }
+      const data = await response.json();
+      setAiThreadId(data.thread.id);
+      setAiMessages([]);
+      setAiThreadsOpen(false);
+      await refreshAiThreads();
+    } catch {
+      setAiError("Could not start a new chat.");
+    }
+  }, [refreshAiThreads]);
+
+  useEffect(() => {
+    if (localMode || isHome || chatMode !== "ai") return;
+    void refreshAiThreads();
+  }, [localMode, isHome, chatMode, refreshAiThreads]);
+
+  useEffect(() => {
+    // Continue the most recent conversation when entering AI chat.
+    if (chatMode !== "ai" || aiThreadId || aiThreadLoading) return;
+    const latest = aiThreads[0];
+    if (latest) void loadAiThread(latest.id);
+  }, [chatMode, aiThreadId, aiThreadLoading, aiThreads, loadAiThread]);
+
+  useEffect(() => {
+    // History is account-scoped; a different sign-in starts from its own list.
+    setAiThreadId(null);
+    setAiMessages([]);
+    setAiThreads([]);
+    setAiThreadsOpen(false);
+  }, [clerkUserId]);
+
+  const sendAiMessage = useCallback(async (content: string) => {
+    if (aiBusy) return;
+    if (!window.cubics?.ai) { setAiError("AI chat requires the Cubics desktop app."); return; }
+    if (!aiEntryId) { setAiError("Add an AI provider key in Settings to start."); return; }
+    const createdAt = new Date().toISOString();
+    const userMessage = {
+      id: globalThis.crypto?.randomUUID?.() ?? `ai-${Date.now()}-user`,
+      role: "user" as const, content, createdAt,
+    };
+    const assistantId = globalThis.crypto?.randomUUID?.() ?? `ai-${Date.now()}-reply`;
+    const thread = [...aiMessages, userMessage].slice(-200);
+    setAiMessages(thread);
+    setNewMessage("");
+    setAiError("");
+    setAiBusy(true);
+    let threadId = aiThreadId;
+    let assistantText = "";
+    let placeholderAdded = false;
+    try {
+      if (!threadId) {
+        const created = await fetch("/api/ai/threads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: content.replace(/\s+/g, " ").slice(0, 80) }),
+        });
+        if (created.ok) {
+          const data = await created.json();
+          threadId = data.thread.id as string;
+          setAiThreadId(threadId);
+        } else {
+          setAiError("This chat could not be saved.");
+        }
+      }
+      const providerMessages = buildAiContext(thread.map(({ role, content: text }) => ({ role, content: text })));
+      // Stream when the bridge supports it; fall back to a single reply.
+      if (typeof window.cubics.ai.chatStream === "function") {
+        placeholderAdded = true;
+        setAiMessages((prev) => [...prev, {
+          id: assistantId, role: "assistant" as const, content: "",
+          createdAt: new Date().toISOString(),
+        }].slice(-200));
+        const reply = await window.cubics.ai.chatStream(
+          { id: aiEntryId, messages: providerMessages },
+          (delta) => {
+            assistantText += delta;
+            setAiMessages((prev) => prev.map((message) => message.id === assistantId
+              ? { ...message, content: assistantText } : message));
+          },
+        );
+        if (reply.ok && reply.content) {
+          assistantText = reply.content;
+          setAiMessages((prev) => prev.map((message) => message.id === assistantId
+            ? { ...message, content: assistantText } : message));
+        } else {
+          throw new Error(reply.error || "AI request failed.");
+        }
+      } else {
+        const reply = await window.cubics.ai.chat({ id: aiEntryId, messages: providerMessages });
+        if (reply.ok && reply.content) {
+          assistantText = reply.content;
+          setAiMessages((prev) => [...prev, {
+            id: assistantId, role: "assistant" as const, content: assistantText,
+            createdAt: new Date().toISOString(),
+          }].slice(-200));
+        } else {
+          throw new Error(reply.error || "AI request failed.");
+        }
+      }
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : "AI request failed.");
+      if (placeholderAdded) {
+        setAiMessages((prev) => prev.filter((message) => message.id !== assistantId || message.content.length > 0));
+      }
+    }
+    try {
+      if (threadId) {
+        const saved = await fetch(`/api/ai/threads/${encodeURIComponent(threadId)}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userContent: content, assistantContent: assistantText || undefined }),
+        });
+        if (!saved.ok) setAiError("This chat could not be saved.");
+      }
+      await refreshAiThreads();
+    } catch {
+      setAiError("This chat could not be saved.");
+    } finally {
+      setAiBusy(false);
+    }
+  }, [aiBusy, aiEntryId, aiMessages, aiThreadId, refreshAiThreads]);
+
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     const content = newMessage.trim();
-    if (content) {
-      mainSocketRef.current?.emit("chat:send", { content, userName, userId: clerkUserId });
-    }
+    if (!content) return;
+    if (chatMode === "ai") { await sendAiMessage(content); return; }
+    mainSocketRef.current?.emit("chat:send", { content, userName, userId: clerkUserId });
     setNewMessage("");
     setChatOpen(false);
   };
@@ -1033,7 +1253,15 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     if (!chatOpen || !list) return;
     const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
     if (nearBottom) list.scrollTop = list.scrollHeight;
-  }, [chatOpen, chatMessages.length]);
+  }, [chatOpen, chatMode, chatMessages.length, aiMessages.length, aiBusy]);
+
+  useEffect(() => {
+    if (chatOpen && chatMode === "ai") chatInputRef.current?.focus();
+  }, [chatOpen, chatMode]);
+
+  useEffect(() => {
+    if (chatMode !== "ai" || !chatOpen) setAiThreadsOpen(false);
+  }, [chatMode, chatOpen]);
 
   const getCenterCanvasPos = useCallback((widgetW: number, widgetH: number) => {
     const main = mainRef.current;
@@ -1046,8 +1274,11 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     return { x, y };
   }, []);
 
-  const addWidgetFromUrl = useCallback(async ({ title, url, w, h, type = "iframe" }: { title: string; url: string; w: number; h: number; type?: Widget["type"] }) => {
-    const personal = type === "iframe";
+  const addWidgetFromUrl = useCallback(async ({ title, url, w, h, type }: { title: string; url: string; w: number; h: number; type?: Widget["type"] }) => {
+    // Cloud spaces are shared: a new tab is Live by default. Device-local Home
+    // stays Personal (and never syncs its URL).
+    const kind: Widget["type"] = type ?? (localMode ? "iframe" : "live-tab");
+    const personal = kind === "iframe";
     if (personal) {
       if (!window.cubics?.isElectron || !clerkUserId) {
         // Browsers cannot access the device's OS keychain. Open externally
@@ -1068,14 +1299,14 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     }
     const { x, y } = getCenterCanvasPos(w, h);
     if (localMode) {
-      if (type === "live-tab" || type === "shared-browser") {
-        window.alert("Sign in to use Live or Shared tabs. Local tabs and Personal browsing work without an account.");
+      if (kind === "live-tab") {
+        window.alert("Sign in to use streaming tabs. Local tabs and Personal browsing work without an account.");
         return;
       }
       const widget = createLocalWidget(roomId, {
         title: personal ? "Private tab" : title,
         url: personal ? "about:blank" : url,
-        type, x, y, w, h, createdBy: LOCAL_USER_ID,
+        type: kind, x, y, w, h, createdBy: LOCAL_USER_ID,
       });
       if (personal && clerkUserId) {
         try {
@@ -1088,32 +1319,72 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       setZOrder(prev => [...prev.filter(id => id !== widget.id), widget.id]);
       return;
     }
+    // Optimistic create: the tab is on screen immediately and the row is
+    // persisted in the background. The client supplies the ID so the saved
+    // widget matches the mounted one — no remount, page reload or re-share
+    // when the request settles.
+    const widgetId = (() => {
+      const c = globalThis.crypto;
+      if (c?.randomUUID) return c.randomUUID();
+      const b = new Uint8Array(16);
+      c.getRandomValues(b);
+      b[6] = (b[6] & 0x0f) | 0x40;
+      b[8] = (b[8] & 0x3f) | 0x80;
+      const h = Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+      return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+    })();
     try {
+      // Personal destinations must be durable before the guest mounts reads it.
+      if (personal && clerkUserId) {
+        try {
+          await window.cubics!.writePersonalNavigation(roomId, widgetId, clerkUserId, url);
+        } catch {
+          window.alert("The private destination was not saved. Enter it again in the Personal tab.");
+          return;
+        }
+      }
+      const optimistic: Widget = {
+        id: widgetId,
+        title: personal ? "Private tab" : title,
+        url: personal ? "about:blank" : url,
+        type: kind,
+        x, y, w, h,
+        roomId,
+        createdBy: clerkUserId ?? null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        pending: true,
+      };
+      setWidgets(prev => [...prev, optimistic]);
+      setZOrder(prev => [...prev.filter(id => id !== widgetId), widgetId]);
       const res = await fetch(`/api/spaces/${roomId}/widgets`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          id: widgetId,
           title: personal ? "Private tab" : title,
           url: personal ? "about:blank" : url,
-          type, x, y, w, h,
+          type: kind, x, y, w, h,
         }),
       });
-      if (res.ok) {
-        const widget = await res.json();
-        if (personal && clerkUserId) {
-          try {
-            await window.cubics!.writePersonalNavigation(roomId, widget.id, clerkUserId, url);
-          } catch {
-            // The placeholder persists but no private URL ever reaches cloud.
-            // The in-tab address field lets the owner retry manually.
-            window.alert("The private destination was not saved. Enter it again in the Personal tab.");
-          }
-        }
-        setWidgets(prev => [...prev, { ...widget, x: widget.x ?? x, y: widget.y ?? y, w: widget.w ?? w, h: widget.h ?? h }]);
-        setZOrder(prev => [...prev.filter(id => id !== widget.id), widget.id]);
-        mainSocketRef.current?.emit("widget:add", { id: widget.id });
+      if (!res.ok) throw new Error(`Create failed (${res.status})`);
+      if (cancelledCreatesRef.current.delete(widgetId)) {
+        // Closed before the save settled: do not announce or re-add it.
+        fetch(`/api/spaces/${roomId}/widgets?widgetId=${widgetId}`, { method: "DELETE" })
+          .catch(console.error);
+        return;
       }
-    } catch (err) { console.error(err); }
+      const saved = await res.json();
+      setWidgets(prev => prev.map(w => w.id === widgetId
+        ? { ...saved, x: saved.x ?? x, y: saved.y ?? y, w: saved.w ?? w, h: saved.h ?? h, pending: false }
+        : w));
+      mainSocketRef.current?.emit("widget:add", { id: widgetId });
+    } catch (err) {
+      console.error(err);
+      setWidgets(prev => prev.filter(w => w.id !== widgetId));
+      setZOrder(prev => prev.filter(id => id !== widgetId));
+      window.alert("Could not create the tab. Check your connection and try again.");
+    }
   }, [roomId, getCenterCanvasPos, clerkUserId, localMode]);
 
   const updateWidgetUrl = useCallback((widgetId: string, url: string) => {
@@ -1152,6 +1423,9 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   }, [openInNewWidget]);
 
   const deleteWidget = useCallback(async (id: string) => {
+    if (widgetsRef.current.find((w) => w.id === id)?.pending) {
+      cancelledCreatesRef.current.add(id);
+    }
     setWidgets(prev => prev.filter(w => w.id !== id));
     setZOrder(prev => prev.filter(z => z !== id));
     setMaximizedId(prev => (prev === id ? null : prev));
@@ -1165,6 +1439,34 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     const sock = mainSocketRef.current || (window as any).__CUBICS_SOCKET__;
     sock?.emit("widget:delete", id);
   }, [roomId, localMode]);
+
+  // Personal and Live are the same tab: switching to Live recreates the same
+  // box as a Live widget (which may host its page) and removes the private one.
+  const convertToLive = useCallback(async (id: string, url: string) => {
+    const source = widgetsRef.current.find((w) => w.id === id);
+    if (!source || localMode || !roomId || !url || url === "about:blank") return;
+    let title = "Live tab";
+    try { title = new URL(url).hostname || "Live tab"; } catch { /* keep fallback */ }
+    try {
+      const res = await fetch(`/api/spaces/${roomId}/widgets`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, url, type: "live-tab", x: source.x, y: source.y, w: source.w, h: source.h }),
+      });
+      if (!res.ok) {
+        window.alert("Could not start a Live tab for this page.");
+        return;
+      }
+      const created = await res.json();
+      await deleteWidget(id);
+      setWidgets((prev) => [...prev.filter((w) => w.id !== id), created]);
+      setZOrder((prev) => [...prev.filter((z) => z !== id), created.id]);
+      const sock = mainSocketRef.current || (window as any).__CUBICS_SOCKET__;
+      sock?.emit("widget:add", created);
+    } catch {
+      window.alert("Could not start a Live tab for this page.");
+    }
+  }, [roomId, localMode, deleteWidget, setWidgets, setZOrder]);
 
   // Pressing a tab anywhere (header, body, or its guest page) brings it to the
   // front, like a desktop window.
@@ -1300,6 +1602,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         maximized={maximizedId === widget.id}
         viewport={maximizedViewport}
         onActivate={raiseWidget}
+        onGoLive={convertToLive}
         onUrlChange={updateWidgetUrl}
         setDraggingId={setDraggingId}
         setZOrder={setZOrder}
@@ -1307,7 +1610,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       />
     ));
   }, [widgets, zoom, lodZoom, draggingId, zOrder, roomId, localMode, clerkUserId, userName,
-    deleteWidget, toggleMaximizeWidget, maximizedId, maximizedViewport, raiseWidget, updateWidgetUrl]);
+    deleteWidget, toggleMaximizeWidget, maximizedId, maximizedViewport, raiseWidget, convertToLive, updateWidgetUrl]);
 
   return (
     <div className="h-screen relative overflow-hidden">
@@ -1333,7 +1636,18 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         <div
           ref={worldRef}
           className={(isPanningActive || draggingId) ? "canvas-interactive" : ""}
-          style={{ width: CANVAS_W, height: CANVAS_H, position: "absolute", top: 0, left: 0, transformOrigin: "0 0" }}
+          style={{
+            width: CANVAS_W,
+            height: CANVAS_H,
+            position: "absolute",
+            top: 0,
+            left: 0,
+            transformOrigin: "0 0",
+            // Keep the camera on the compositor: moving the canvas must not
+            // trigger layout or paint of the tab layer.
+            willChange: "transform",
+            backfaceVisibility: "hidden",
+          }}
         >
           {widgetElements}
           <div className="absolute inset-0 pointer-events-none" style={{ width: CANVAS_W, height: CANVAS_H, zIndex: 99999 }}>
@@ -1394,6 +1708,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         <TabPicker
           url={pendingUrl}
           isHome={isHome}
+          localMode={localMode}
           onClose={() => setShowTabPicker(false)}
           onPersonal={(u) => {
             setShowTabPicker(false);
@@ -1402,6 +1717,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
               url: u,
               w: DEFAULT_W,
               h: DEFAULT_H,
+              type: "iframe",
             });
           }}
           onLive={() => {
@@ -1414,20 +1730,10 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
               type: "live-tab",
             });
           }}
-          onShared={() => {
-            setShowTabPicker(false);
-            addWidgetFromUrl({
-              title: DEFAULT_TAB_TITLE,
-              url: pendingUrl,
-              w: DEFAULT_W,
-              h: DEFAULT_H,
-              type: "shared-browser",
-            });
-          }}
         />
       )}
 
-      {!localMode && !isHome && (chatOpen || Object.keys(recentChat).length > 0) && (
+      {!localMode && !isHome && (chatOpen || (chatMode === "space" && Object.keys(recentChat).length > 0)) && (
         <div
           ref={chatRootRef}
           className={maximizedId ? "chat-dock invisible" : "chat-dock"}
@@ -1436,13 +1742,110 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
           onPointerCancel={() => { chatPointerInsideRef.current = false; }}
         >
           {chatOpen ? (
-            <div className="chat-panel pointer-events-auto">
-              <h2 className="chat-heading">Room chat</h2>
-              <div ref={chatListRef} className="chat-history" role="log" aria-label="Room messages" aria-live="polite">
-                {chatMessages.length === 0 && <div className="chat-status">No messages yet</div>}
-                {chatMessages.map((msg) => (
-                  <ChatLine key={msg.id} msg={msg} isSelf={!!clerkUserId && msg.userId === clerkUserId} />
-                ))}
+            <div className="chat-panel pointer-events-auto relative">
+              <div className="chat-heading-row">
+                <button
+                  type="button"
+                  className="chat-mode-switch tab-control"
+                  aria-pressed={chatMode === "ai"}
+                  title={chatMode === "ai" ? "Switch to space chat" : "Switch to AI chat"}
+                  aria-label={chatMode === "ai" ? "Switch to space chat" : "Switch to AI chat"}
+                  onClick={() => setChatMode((mode) => (mode === "ai" ? "space" : "ai"))}
+                  onMouseDown={(e) => e.preventDefault()}
+                >
+                  {chatMode === "ai"
+                    ? <Sparkles className="w-4 h-4" aria-hidden="true" />
+                    : <MessageCircle className="w-4 h-4" aria-hidden="true" />}
+                </button>
+                <h2 className="chat-heading">{roomName || "Space"}</h2>
+                {chatMode === "ai" && (
+                  <div className="ml-auto flex items-center gap-1">
+                    <button
+                      type="button"
+                      className="btn-icon-sm tab-control text-fg-muted"
+                      title="New chat"
+                      aria-label="New chat"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => { void newAiChat(); }}
+                    >
+                      <Plus className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-icon-sm tab-control text-fg-muted"
+                      title="Saved chats"
+                      aria-label="Saved chats"
+                      aria-expanded={aiThreadsOpen}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => { setAiThreadsOpen((open) => !open); void refreshAiThreads(); }}
+                    >
+                      <History className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </div>
+              {chatMode === "ai" && aiThreadsOpen && (
+                <div className="menu absolute right-3 top-11 z-30 w-64 max-h-72 overflow-y-auto" role="menu" aria-label="Saved AI chats">
+                  <p className="menu-label">Saved chats</p>
+                  {aiThreads.length === 0 && <div className="menu-item" aria-disabled="true">No saved chats</div>}
+                  {aiThreads.map((thread) => (
+                    <button
+                      key={thread.id}
+                      type="button"
+                      role="menuitem"
+                      className={`menu-item w-full text-left ${thread.id === aiThreadId ? "is-active" : ""}`}
+                      onClick={() => { void loadAiThread(thread.id); setAiThreadsOpen(false); }}
+                    >
+                      <span className="truncate">{thread.title}</span>
+                      <span className="text-caption text-fg-subtle ml-auto">
+                        {new Date(thread.updatedAt).toLocaleDateString()}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div
+                ref={chatListRef}
+                className="chat-history"
+                role="log"
+                aria-label={chatMode === "ai" ? "AI messages" : "Space messages"}
+                aria-live="polite"
+              >
+                {chatMode === "space" ? (
+                  <>
+                    {chatMessages.length === 0 && <div className="chat-status">No messages yet</div>}
+                    {chatMessages.map((msg) => (
+                      <ChatLine key={msg.id} msg={msg} isSelf={!!clerkUserId && msg.userId === clerkUserId} />
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    {aiThreadLoading && <div className="chat-status">Loading chat…</div>}
+                    {!aiThreadLoading && aiMessages.length === 0 && (
+                      <div className="chat-status">
+                        {aiEntries.length > 0
+                          ? "Ask your AI anything. Chats are saved to your account."
+                          : "Add an AI provider key in Settings to start."}
+                      </div>
+                    )}
+                    {aiMessages.map((message) => (
+                      <ChatLine
+                        key={message.id}
+                        msg={{
+                          id: message.id,
+                          type: message.role === "system" ? "system" : "user",
+                          userId: message.role === "user" ? (clerkUserId || "you") : "ai",
+                          userName: message.role === "user" ? (userName || "You") : "AI",
+                          content: message.content,
+                          createdAt: message.createdAt,
+                        }}
+                        isSelf={message.role === "user"}
+                      />
+                    ))}
+                    {aiBusy && <div className="chat-status">Thinking…</div>}
+                    {aiError && <div className="chat-status text-danger" role="alert">{aiError}</div>}
+                  </>
+                )}
               </div>
             </div>
           ) : (
@@ -1466,7 +1869,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                 ref={chatInputRef}
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
-                placeholder="Message the room..."
+                placeholder={chatMode === "ai" ? "Ask AI…" : "Message the space..."}
                 maxLength={500}
                 autoComplete="off"
                 spellCheck={false}
@@ -1484,12 +1887,40 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                 type="submit"
                 aria-label="Send message"
                 onMouseDown={(e) => e.preventDefault()}
-                disabled={!newMessage.trim()}
-                className={`chat-send ${newMessage.trim() ? "chat-send-ready" : ""}`}
+                disabled={!newMessage.trim() || (chatMode === "ai" && (aiBusy || !aiEntryId))}
+                className={`chat-send ${newMessage.trim() && (chatMode !== "ai" || (!!aiEntryId && !aiBusy)) ? "chat-send-ready" : ""}`}
               >
                 <ArrowUp className="w-4 h-4" />
               </button>
             </div>
+            {chatMode === "ai" && (
+              <div className="chat-ai-row">
+                <select
+                  className="chat-ai-select"
+                  aria-label="AI model"
+                  value={aiEntryId}
+                  onChange={(e) => setAiEntryId(e.target.value)}
+                  onMouseDown={(e) => e.stopPropagation()}
+                >
+                  {aiEntries.length === 0 && <option value="">No AI keys</option>}
+                  {aiEntries.map((entry) => (
+                    <option key={entry.id} value={entry.id}>{entry.label} · {entry.model}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="tab-control text-caption text-fg-muted hover:underline"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    // Always open Settings; its AI workspace explains a missing
+                    // bridge instead of the click silently doing nothing.
+                    window.dispatchEvent(new CustomEvent("cubics:open-settings", { detail: { section: "ai" } }));
+                  }}
+                >
+                  Add key
+                </button>
+              </div>
+            )}
           </form>
         </div>
       )}
@@ -1503,6 +1934,11 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         currentRoomAvatar={roomAvatar}
         isHome={isHome}
         onSearchNavigate={(url) => { void openInNewWidget(url); }}
+        onSpaceChange={(id, patch) => {
+          if (id !== roomId) return;
+          if (patch.name !== undefined) setRoomName(patch.name);
+          if (patch.avatar !== undefined) setRoomAvatar(patch.avatar);
+        }}
       />
     </div>
   );
@@ -1538,13 +1974,14 @@ const ChatLine = memo(function ChatLine({ msg, isSelf, fading = false }: { msg: 
   );
 });
 
-const TabPicker = ({ url, onClose, onPersonal, onLive, onShared, isHome }: { url: string; onClose: () => void; onPersonal: (u: string) => void; onLive: () => void; onShared: () => void; isHome?: boolean }) => {
-  const options = isHome
-    ? [{ label: "Personal tab", hint: "Your own login and session", onClick: () => onPersonal(url) }]
+const TabPicker = ({ url, onClose, onPersonal, onLive, isHome, localMode }: { url: string; onClose: () => void; onPersonal: (u: string) => void; onLive: () => void; isHome?: boolean; localMode?: boolean }) => {
+  // In a cloud space a normal new tab is a streaming tab immediately; Private
+  // is the explicit opt-out. Device-local spaces stream nothing, so Private only.
+  const options = isHome || localMode
+    ? [{ label: "Private tab", hint: "Stays on this device", onClick: () => onPersonal(url) }]
     : [
-        { label: "Personal tab", hint: "Your own login and session", onClick: () => onPersonal(url) },
-        { label: "Live tab", hint: "You control, others watch", onClick: onLive },
-        { label: "Shared tab", hint: "Everyone can control", onClick: onShared },
+        { label: "Tab", hint: "Streaming — everyone watches, you control it", onClick: onLive },
+        { label: "Private tab", hint: "Only you; nothing is shared", onClick: () => onPersonal(url) },
       ];
   return (
     <Modal
@@ -1585,17 +2022,21 @@ interface WidgetRendererProps {
   maximized: boolean;
   viewport: { width: number; height: number };
   onActivate: (id: string) => void;
+  onGoLive: (id: string, url: string) => void;
   onUrlChange: (id: string, url: string) => void;
   setDraggingId: (id: string | null) => void;
   setZOrder: React.Dispatch<React.SetStateAction<string[]>>;
   setWidgets: React.Dispatch<React.SetStateAction<Widget[]>>;
 }
 
-const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isDragging, zIndex, roomId, localMode, currentUserId, currentUserName, onDelete, onToggleMaximize, maximized, viewport, onActivate, onUrlChange, setDraggingId, setZOrder, setWidgets }: WidgetRendererProps) {
+const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isDragging, zIndex, roomId, localMode, currentUserId, currentUserName, onDelete, onToggleMaximize, maximized, viewport, onActivate, onGoLive, onUrlChange, setDraggingId, setZOrder, setWidgets }: WidgetRendererProps) {
   const w = widget.w || DEFAULT_W;
   const h = widget.h || DEFAULT_H;
   const lastEmitRef = useRef(0);
   const widgetWorkHold = useRef({});
+  // react-rnd reports drag and resize through the same handlers; keep them
+  // distinct so resizing never hides the live guest behind a still.
+  const [resizing, setResizing] = useState(false);
   useEffect(() => () => { canvasWork.release(widgetWorkHold.current); }, []);
 
   const onDragStop = useCallback((_: any, d: { x: number; y: number }) => {
@@ -1639,6 +2080,7 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
   }, [setDraggingId, onDragStop]);
 
   const handleResizeStart = useCallback(() => {
+    setResizing(true);
     canvasWork.hold(widgetWorkHold.current);
     setZOrder(prev => [...prev.filter(id => id !== widget.id), widget.id]);
     setDraggingId(widget.id);
@@ -1646,6 +2088,7 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
   }, [widget.id, setZOrder, setDraggingId]);
 
   const handleResizeEnd = useCallback((_e: any, _dir: any, ref: HTMLElement, _delta: any, pos: { x: number; y: number }) => {
+    setResizing(false);
     setDraggingId(null);
     canvasWork.release(widgetWorkHold.current);
     (window as any).__CUBICS_DRAGGING_ID__ = null;
@@ -1664,7 +2107,7 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
   return (
     <Rnd
       scale={maximized ? 1 : zoom}
-      className={`react-rnd ${isDragging ? "dragging" : ""}`}
+      className={`react-rnd ${isDragging && !resizing ? "dragging" : ""}`}
       size={size}
       position={position}
       bounds="parent"
@@ -1704,30 +2147,21 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
         onPointerDownCapture={handleActivate}
         onFocusCapture={handleActivate}
       >
-      {widget.type === "tab-share" ? (
-        <TabShareCard widget={widget} onDelete={handleDelete} isDragging={isDragging} />
-      ) : widget.type === "shared-browser" ? (
-        <StreamedTabView
-          widget={widget}
-          mode="shared"
-          currentUserId={currentUserId}
-          currentUserName={currentUserName}
-          onDelete={handleDelete}
-          onMaximize={handleToggleMaximize}
-          maximized={maximized}
-          onUrlChange={onUrlChange}
-          isDragging={isDragging}
-          lodZoom={lodZoom}
-        />
+      {widget.type === "tab-share" || widget.type === "shared-browser" ? (
+        <div className="widget-card h-full flex items-center justify-center px-4 text-center" role="status">
+          <span className="text-small text-fg-muted">
+            This tab type was retired. Close it and create a streaming tab instead.
+          </span>
+        </div>
       ) : widget.type === "live-tab" ? (
         <StreamedTabView
           widget={widget}
-          mode="live"
           currentUserId={currentUserId}
           currentUserName={currentUserName}
           onDelete={handleDelete}
           onMaximize={handleToggleMaximize}
           maximized={maximized}
+          isResizing={resizing}
           onUrlChange={onUrlChange}
           isDragging={isDragging}
           lodZoom={lodZoom}
@@ -1744,32 +2178,11 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
           onMaximize={handleToggleMaximize}
           maximized={maximized}
           isDragging={isDragging}
+          onGoLive={localMode ? undefined : (url) => onGoLive(widget.id, url)}
         />
       )}
       </div>
     </Rnd>
-  );
-});
-
-const TabShareCard = memo(function TabShareCard({ widget, onDelete, isDragging = false }: { widget: Widget; onDelete: () => void; isDragging?: boolean }) {
-  return (
-    <div className="widget-card h-full flex flex-col">
-      <div className="widget-card-header">
-        <div className="widget-drag-handle flex items-center gap-1.5 flex-1 cursor-move min-w-0">
-          <GripVertical className="w-3.5 h-3.5 text-fg-subtle shrink-0" />
-          <span className="text-small font-medium text-fg truncate">{widget.title}</span>
-        </div>
-        <button onClick={(e) => { e.stopPropagation(); onDelete(); }} className="p-1 text-fg-subtle hover:text-danger rounded-sm transition-colors" title="Remove">
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
-      </div>
-      <div className="widget-card-body flex-1 min-h-0">
-        <div className="widget-drag-placeholder" aria-hidden style={{ display: isDragging ? "flex" : "none" }}>
-          <span className="text-small text-fg-subtle">{widget.title}</span>
-        </div>
-        <TabShareWidget widgetId={widget.id} onDelete={onDelete} />
-      </div>
-    </div>
   );
 });
 

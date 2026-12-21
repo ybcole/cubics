@@ -154,6 +154,30 @@
         "GET"
       ],
       "access": "Authenticated workspace list restricted to room owner/member"
+    },
+    {
+      "file": "src/app/api/ai/threads/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "access": "Clerk-authenticated user; list/create only the caller's threads; 100-thread LRU cap; title bounded"
+    },
+    {
+      "file": "src/app/api/ai/threads/[id]/route.ts",
+      "methods": [
+        "GET",
+        "PATCH",
+        "DELETE"
+      ],
+      "access": "Clerk-authenticated owner only via userId-scoped queries; newest 200 messages in reading order; cascade delete"
+    },
+    {
+      "file": "src/app/api/ai/threads/[id]/messages/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "access": "Clerk-authenticated owner only; validated text pair, 12k/20k char caps, one transaction, rolling 200-message prune; no keys or model parameters"
     }
   ],
   "socketIncoming": {
@@ -211,27 +235,45 @@
       ],
       "class": "mutating"
     },
+    "rtc:request": {
+      "access": "Verified room membership and per-widget media.view ACL",
+      "current": "M18.09: only a room member may ask the registered tab host for a direct connection; unknown hosts answer rtc:unavailable; peers are tracked per widget",
+      "target": [
+        "M03",
+        "M18"
+      ],
+      "class": "peer"
+    },
+    "rtc:signal": {
+      "access": "Verified room membership, per-widget media.view ACL and host/peer pinning",
+      "current": "M18.09: relays SDP/ICE only host->requested-peer or requested-peer->host in the same joined room; offer/answer/candidate only, payload capped at 64 KiB; no media transits the server",
+      "target": [
+        "M03",
+        "M18"
+      ],
+      "class": "peer"
+    },
+    "rtc:leave": {
+      "access": "Verified room membership",
+      "current": "M18.09: a viewer withdraws its direct peer so the host closes that connection",
+      "target": [
+        "M03",
+        "M18"
+      ],
+      "class": "peer"
+    },
     "tab:host": {
       "access": "Verified identity/room membership and operation-specific role",
-      "current": "M05: verified member and DB Live/Shared widget kind; Live host must be verified creator; client ownerId is ignored",
+      "current": "M18.10: verified member and DB streaming widget kind; host must be the verified creator; client kind/ownerId are ignored and only kind 'live' is accepted",
       "target": [
         "M03",
         "M15"
       ],
       "class": "mutating"
     },
-    "tab:input": {
-      "access": "Verified room membership and same-room recipient; role for remote control",
-      "current": "M05: Shared widget only; DB-verified member/controller, watcher list and current host; input shape validated, no arbitrary payload relays",
-      "target": [
-        "M03",
-        "M15"
-      ],
-      "class": "peer"
-    },
     "tab:join": {
       "access": "Verified joined room membership",
-      "current": "M05: verified room member and existing live/shared widget via media.view; active viewers tracked and cleared on host stop",
+      "current": "M18: verified room member and existing streaming widget via media.view; active viewers tracked and cleared on host stop",
       "target": [
         "M03",
         "M15"
@@ -405,6 +447,41 @@
       "event": "cubics:suggest",
       "permission": "Trusted top-level renderer only; query is bounded to 200 chars; open tabs/history are scoped to the calling Cubics window and kept in memory",
       "current": "Fixed Google Suggest endpoint with silent DuckDuckGo failover; URL-shaped input stays local; no cookies, credentials or identity sent"
+    },
+    {
+      "event": "cubics:ai-providers",
+      "permission": "Top-level trusted app renderer only",
+      "current": "Provider preset metadata and whether OS-encrypted key storage is available; no keys or network"
+    },
+    {
+      "event": "cubics:ai-list",
+      "permission": "Top-level trusted app renderer only",
+      "current": "Public metadata (provider/model/label) for stored BYOK entries; keys never returned"
+    },
+    {
+      "event": "cubics:ai-add",
+      "permission": "Top-level trusted app renderer only; OS safeStorage required",
+      "current": "Validates the draft key via model listing and a one-token probe fallback before OS-encrypting it; supports custom auth headers and an explicit skip-validation opt-in; returns entry plus model suggestions"
+    },
+    {
+      "event": "cubics:ai-remove",
+      "permission": "Top-level trusted app renderer only",
+      "current": "Deletes one stored BYOK entry by id"
+    },
+    {
+      "event": "cubics:ai-chat",
+      "permission": "Top-level trusted app renderer only; key decrypted in main for the outbound call",
+      "current": "Direct main-process HTTPS request to an allowlisted OpenAI-compatible provider; bounded messages/response, retries 429/5xx, 45s timeout; returns text only, never the key"
+    },
+    {
+      "event": "cubics:ai-models",
+      "permission": "Top-level trusted app renderer only; stored key or draft key used in main",
+      "current": "Reads the provider model list for the BYOK key (GET /models); 404/405 returns unverified; never returns the key"
+    },
+    {
+      "event": "cubics:ai-stream",
+      "permission": "Top-level trusted app renderer only; stored key decrypted in main",
+      "current": "Streams SSE deltas for chat/responses/anthropic over an IPC request id; gateway JSON fallback; bounded output, retries 429/5xx, no key exposure"
     }
   ],
   "externalServices": [
@@ -456,6 +533,27 @@
         "facebook.com"
       ],
       "purpose": "User-initiated auth redirect; all host matching requires correct origin validation"
+    },
+    {
+      "service": "BYOK AI providers",
+      "hosts": [
+        "api.anthropic.com",
+        "api.deepseek.com",
+        "api.groq.com",
+        "api.mistral.ai",
+        "api.openai.com",
+        "api.together.xyz",
+        "api.x.ai",
+        "openrouter.ai"
+      ],
+      "purpose": "User-configured AI chat via OpenAI Chat/Responses or Anthropic Messages; custom HTTPS endpoints are SSRF-checked; requests originate in the Electron main process with the user key, never through Cubics servers"
+    },
+    {
+      "service": "Custom BYOK AI endpoints",
+      "hosts": [
+        "user-configured public HTTPS base URL"
+      ],
+      "purpose": "Niche OpenAI/Anthropic-compatible gateways; main-process only, HTTPS-only, private/loopback/metadata/DNS-rebind checks and redirects refused"
     }
   ],
   "dataClasses": [
@@ -505,6 +603,21 @@
         "LiveKit signing key"
       ],
       "storage": "OS protected local store or hosted secret manager; never workspace broadcast"
+    },
+    {
+      "class": "BYOK AI",
+      "examples": [
+        "provider API keys (device only)"
+      ],
+      "storage": "Keys OS-encrypted in app userData; never synced or sent to Cubics servers"
+    },
+    {
+      "class": "AI chat history",
+      "examples": [
+        "AI prompts and replies",
+        "chat titles"
+      ],
+      "storage": "PostgreSQL, account-scoped text only (rolling 200 messages/chat, 100 chats/user); keys excluded"
     }
   ]
 }

@@ -2,19 +2,19 @@
 
 import { observeStreamVisibility } from "@/lib/canvas/visibility";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { MonitorOff, MonitorSmartphone, Users } from "lucide-react";
+import { MonitorOff, MonitorSmartphone } from "lucide-react";
 import SafariTabBar from "@/components/SafariTabBar";
 import type { RemoteVideoTrack } from "livekit-client";
 import type { Widget } from "@/types";
-import { hostTab, onTabInput, sendTabInput, unhostTab, useHub, watchTab } from "@/lib/live/hub";
+import { hostTab, unhostTab, useHub, watchTab } from "@/lib/live/hub";
 import { acquireSession, publishWidgetTrack, type LiveSession } from "@/lib/live/sfu";
 import { clearDemand, reportDemand, useBudget } from "@/lib/live/budget";
 import { captureWebview, type Capture } from "@/lib/live/capture";
+import { hostTabDirect, watchTabDirect, type DirectHost } from "@/lib/live/p2p";
+import { TAB_TRANSPORT } from "@/lib/live/transport";
 import { useGuestPartition } from "@/lib/browser/useGuestPartition";
 
 const isElectron = typeof window !== "undefined" && Boolean(window.cubics?.isElectron);
-
-type Mode = "live" | "shared";
 
 interface WebviewElement extends HTMLElement {
   goBack(): void;
@@ -31,7 +31,6 @@ interface WebviewElement extends HTMLElement {
 
 interface StreamedTabViewProps {
   widget: Widget;
-  mode: Mode;
   currentUserId?: string | null;
   currentUserName: string;
   onDelete: () => void;
@@ -39,26 +38,9 @@ interface StreamedTabViewProps {
   maximized?: boolean;
   onUrlChange?: (widgetId: string, url: string) => void;
   isDragging?: boolean;
+  isResizing?: boolean;
   /** Quantized canvas zoom — only changes in coarse steps so tabs don't re-render every wheel tick. */
   lodZoom?: number;
-}
-
-const KEY_CODES: Record<string, string> = {
-  " ": "Space", Spacebar: "Space", ArrowLeft: "Left", ArrowRight: "Right", ArrowUp: "Up", ArrowDown: "Down",
-  Escape: "Escape", Esc: "Escape", Enter: "Enter", Backspace: "Backspace", Delete: "Delete", Tab: "Tab",
-  Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown", Insert: "Insert",
-};
-
-function toKeyCode(key: string): string {
-  if (KEY_CODES[key]) return KEY_CODES[key];
-  if (key.length === 1) return key.toUpperCase();
-  return key;
-}
-
-function mouseButton(button: unknown): "left" | "middle" | "right" {
-  if (button === 1) return "middle";
-  if (button === 2) return "right";
-  return "left";
 }
 
 function normalizeUrl(value: string): string {
@@ -67,7 +49,7 @@ function normalizeUrl(value: string): string {
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 }
 
-/** Last frame of each tab, kept as a small still for when its stream is paused. */
+/** Last frame of each streaming tab, kept as a small still for when it pauses. */
 const posters = new Map<string, string>();
 
 function snapshot(video: HTMLVideoElement, id: string, done: (url: string) => void) {
@@ -94,67 +76,25 @@ function snapshot(video: HTMLVideoElement, id: string, done: (url: string) => vo
   );
 }
 
-/** Host side: replay a remote viewer's input on the real webview. */
-function applyRemoteInput(wv: WebviewElement | null, input: any) {
-  if (!wv || !input || typeof input.type !== "string") return;
-  const width = Math.max(1, wv.clientWidth);
-  const height = Math.max(1, wv.clientHeight);
-  const x = Math.round((Number(input.nx) || 0) * width);
-  const y = Math.round((Number(input.ny) || 0) * height);
-  const modifiers: string[] = [];
-  if (input.shiftKey) modifiers.push("shift");
-  if (input.ctrlKey) modifiers.push("control");
-  if (input.altKey) modifiers.push("alt");
-  if (input.metaKey) modifiers.push("meta");
-
-  try {
-    if (input.type === "mousedown") {
-      wv.sendInputEvent({ type: "mouseDown", x, y, button: mouseButton(input.button), clickCount: 1, modifiers });
-    } else if (input.type === "mouseup") {
-      wv.sendInputEvent({ type: "mouseUp", x, y, button: mouseButton(input.button), clickCount: 1, modifiers });
-    } else if (input.type === "mousemove") {
-      wv.sendInputEvent({ type: "mouseMove", x, y, modifiers });
-    } else if (input.type === "wheel") {
-      wv.sendInputEvent({
-        type: "mouseWheel", x, y,
-        deltaX: Number(input.deltaX) || 0, deltaY: Number(input.deltaY) || 0,
-        canScroll: true, modifiers,
-      });
-    } else if (input.type === "keydown") {
-      const keyCode = toKeyCode(String(input.key || ""));
-      if (!keyCode) return;
-      wv.sendInputEvent({ type: "keyDown", keyCode, modifiers });
-      if (String(input.key || "").length === 1 && !input.ctrlKey && !input.metaKey && !input.altKey) {
-        wv.sendInputEvent({ type: "char", keyCode: String(input.key), modifiers });
-      }
-    } else if (input.type === "keyup") {
-      const keyCode = toKeyCode(String(input.key || ""));
-      if (!keyCode) return;
-      wv.sendInputEvent({ type: "keyUp", keyCode, modifiers });
-    }
-  } catch {}
-}
-
 // ---------------------------------------------------------------------------
-// Viewer surface: subscribes to the SFU only while the budget allows it.
+// Viewer surface: SFU subscription or a direct P2P connection, only while the
+// budget allows it.
 // ---------------------------------------------------------------------------
 
 interface ViewerSurfaceProps {
   widget: Widget;
-  mode: Mode;
   hostName: string;
   userName: string;
   lodZoom: number;
 }
 
-function ViewerSurface({ widget, mode, hostName, userName, lodZoom }: ViewerSurfaceProps) {
+function ViewerSurface({ widget, hostName, userName, lodZoom }: ViewerSurfaceProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<RemoteVideoTrack | null>(null);
   const sessionRef = useRef<LiveSession | null>(null);
   const aliveRef = useRef(true);
-  const lastMoveSent = useRef(0);
   const [visible, setVisible] = useState(false);
   const [ratio, setRatio] = useState(0);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -162,6 +102,7 @@ function ViewerSurface({ widget, mode, hostName, userName, lodZoom }: ViewerSurf
   const [poster, setPoster] = useState<string | null>(() => posters.get(widget.id) ?? null);
   const [error, setError] = useState("");
   const tier = useBudget((s) => s.tiers[widget.id] ?? "off");
+  const socketId = useHub((s) => s.socketId);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -214,6 +155,13 @@ function ViewerSurface({ widget, mode, hostName, userName, lodZoom }: ViewerSurf
   }, [area, widget.id]);
   useEffect(() => () => clearDemand(widget.id), [widget.id]);
 
+  const attachStream = useCallback((stream: MediaStream | null) => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.srcObject = stream;
+    if (stream) video.play().catch(() => {});
+  }, []);
+
   const attachTrack = useCallback((track: RemoteVideoTrack | null) => {
     const video = videoRef.current;
     const prev = trackRef.current;
@@ -246,8 +194,9 @@ function ViewerSurface({ widget, mode, hostName, userName, lodZoom }: ViewerSurf
 
   // subscribe / unsubscribe by tier
   const streaming = tier !== "off";
+
   useEffect(() => {
-    if (!streaming) return;
+    if (!streaming || TAB_TRANSPORT !== "sfu") return;
     let stopped = false;
     let stopWatch: (() => void) | null = null;
     setError("");
@@ -283,93 +232,50 @@ function ViewerSurface({ widget, mode, hostName, userName, lodZoom }: ViewerSurf
     };
   }, [streaming, widget.id, widget.roomId, userName, attachTrack]);
 
+  // Direct transport: no SFU session or subscription — one P2P connection
+  // straight to the host, opened only while the budget keeps it visible.
+  useEffect(() => {
+    if (!streaming || TAB_TRANSPORT !== "p2p") return;
+    let stopped = false;
+    setError("");
+    const leave = watchTab(widget.id);
+    const stop = watchTabDirect(widget.id, {
+      onStream: (stream) => { if (!stopped) attachStream(stream); },
+      onState: (state) => {
+        if (!stopped && state === "failed") setError("Direct stream unavailable");
+      },
+    });
+    return () => {
+      stopped = true;
+      const video = videoRef.current;
+      if (video) {
+        snapshot(video, widget.id, (url) => {
+          if (aliveRef.current) setPoster(url);
+        });
+      }
+      stop();
+      attachStream(null);
+      leave();
+    };
+    // A reconnect drops the server's peer registry, so the direct connection
+    // must be re-requested (the tab itself is not reloaded).
+  }, [streaming, widget.id, attachStream, socketId]);
+
   // keep requested quality in step with tier / zoom / size
   useEffect(() => {
     applyView();
   }, [applyView]);
 
-  // ---- shared-tab input (viewer -> host) ----
-  const sendInput = useCallback((input: { type: string; [k: string]: unknown }) => {
-    sendTabInput(widget.id, input);
-  }, [widget.id]);
-
-  const pointAt = useCallback((e: React.PointerEvent | React.MouseEvent | React.WheelEvent) => {
-    const el = streamRef.current;
-    const video = videoRef.current;
-    if (!el || !video || !video.videoWidth || !video.videoHeight) return null;
-    const rect = el.getBoundingClientRect();
-    // account for object-contain letterboxing
-    const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
-    const cw = video.videoWidth * scale;
-    const ch = video.videoHeight * scale;
-    const lx = e.clientX - rect.left - (rect.width - cw) / 2;
-    const ly = e.clientY - rect.top - (rect.height - ch) / 2;
-    if (lx < 0 || ly < 0 || lx > cw || ly > ch) return null;
-    return { nx: lx / cw, ny: ly / ch };
-  }, []);
-
-  const mods = (e: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }) => ({
-    shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey,
-  });
-
-  const shared = mode === "shared";
-  const onPointerDown = (e: React.PointerEvent) => {
-    if (!shared) return;
-    (e.currentTarget as HTMLElement).focus();
-    const point = pointAt(e);
-    if (!point) return;
-    e.preventDefault();
-    sendInput({ type: "mousedown", ...point, button: e.button, buttons: e.buttons, ...mods(e) });
-  };
-  const onPointerUp = (e: React.PointerEvent) => {
-    if (!shared) return;
-    const point = pointAt(e);
-    if (!point) return;
-    e.preventDefault();
-    sendInput({ type: "mouseup", ...point, button: e.button, buttons: e.buttons, ...mods(e) });
-  };
-  const onPointerMove = (e: React.PointerEvent) => {
-    if (!shared) return;
-    const now = Date.now();
-    if (now - lastMoveSent.current < 40) return;
-    lastMoveSent.current = now;
-    const point = pointAt(e);
-    if (!point) return;
-    sendInput({ type: "mousemove", ...point, buttons: e.buttons, ...mods(e) });
-  };
-  const onWheel = (e: React.WheelEvent) => {
-    if (!shared) return;
-    const point = pointAt(e);
-    if (!point) return;
-    e.preventDefault();
-    sendInput({ type: "wheel", ...point, deltaX: e.deltaX, deltaY: e.deltaY, ...mods(e) });
-  };
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (!shared) return;
-    e.preventDefault();
-    sendInput({ type: "keydown", key: e.key, code: e.code, ...mods(e) });
-  };
-  const onKeyUp = (e: React.KeyboardEvent) => {
-    if (!shared) return;
-    e.preventDefault();
-    sendInput({ type: "keyup", key: e.key, code: e.code, ...mods(e) });
-  };
-
   const showVideo = streaming && playing;
   return (
-    <div ref={boxRef} className="flex-1 relative bg-black overflow-hidden">
+    <div
+      ref={boxRef}
+      className="flex-1 relative bg-black overflow-hidden"
+      data-camera-guest="true"
+    >
       <div
         ref={streamRef}
-        tabIndex={shared ? 0 : -1}
         className="absolute inset-0 outline-none live-tab-container"
-        style={{ cursor: shared ? "crosshair" : "default" }}
-        onPointerDown={onPointerDown}
-        onPointerUp={onPointerUp}
-        onPointerMove={onPointerMove}
-        onWheel={onWheel}
-        onKeyDown={onKeyDown}
-        onKeyUp={onKeyUp}
-        onContextMenu={(e) => { if (shared) e.preventDefault(); }}
       >
         {poster && !showVideo && (
           // eslint-disable-next-line @next/next/no-img-element
@@ -397,14 +303,9 @@ function ViewerSurface({ widget, mode, hostName, userName, lodZoom }: ViewerSurf
         </div>
       ) : !streaming && !poster ? (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <span className="text-small text-fg-muted">{mode === "live" ? "Live" : "Shared"} · {hostName || "host"}</span>
+          <span className="text-small text-fg-muted">Streaming · {hostName || "host"}</span>
         </div>
       ) : null}
-      {shared && showVideo && (
-        <div className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-black/60 text-white text-caption rounded-sm">
-          Click and type to control
-        </div>
-      )}
     </div>
   );
 }
@@ -413,7 +314,6 @@ function ViewerSurface({ widget, mode, hostName, userName, lodZoom }: ViewerSurf
 
 function StreamedTabView({
   widget,
-  mode,
   currentUserId,
   currentUserName,
   onDelete,
@@ -421,39 +321,82 @@ function StreamedTabView({
   maximized = false,
   onUrlChange,
   isDragging = false,
+  isResizing = false,
   lodZoom = 1,
 }: StreamedTabViewProps) {
   const webviewRef = useRef<WebviewElement | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [guestBox, setGuestBox] = useState<{ width: number; height: number } | null>(null);
   const { partition: browserPartition, generation: browserGeneration } =
-    useGuestPartition(mode === "shared" ? "shared" : "tab", currentUserId, widget.id);
+    useGuestPartition("tab", currentUserId, widget.id);
   const [history, setHistory] = useState({ back: false, forward: false });
   const lastPersistedUrl = useRef(widget.url || "");
-  const hostInfoRef = useRef({ kind: mode, ownerId: widget.createdBy || currentUserId, hostName: currentUserName });
-  hostInfoRef.current = { kind: mode, ownerId: widget.createdBy || currentUserId, hostName: currentUserName };
+  const hostInfoRef = useRef({ kind: "live" as const, ownerId: widget.createdBy || currentUserId, hostName: currentUserName });
+  hostInfoRef.current = { kind: "live" as const, ownerId: widget.createdBy || currentUserId, hostName: currentUserName };
 
   const hostState = useHub((s) => s.hostStates[widget.id]);
   const hostStateLoaded = useHub((s) => s.snapshotLoaded);
   const mySocketId = useHub((s) => s.socketId);
   const viewerCount = useHub((s) => s.viewerCounts[widget.id] ?? 0);
 
-  const [hosting, setHosting] = useState(false);
+  const isCreator = !widget.createdBy || widget.createdBy === currentUserId;
+  const canStart = isCreator;
+  // A Live tab is live the moment it exists: start sharing on mount, no click.
+  const liveByDefault = !!widget.url && isCreator;
+
+  const [hosting, setHosting] = useState(liveByDefault);
+  // The tab is "started" once its owner is browsing it locally; sharing can be
+  // paused without tearing the tab (and its page) down.
+  const [started, setStarted] = useState(liveByDefault);
   const [ready, setReady] = useState(false);
+  // Zooming a space used to be slower than Home because the host's live
+  // webview was repainted under the camera transform while Personal tabs
+  // swap to a static snapshot. Reuse the same private, in-memory preview so
+  // both modes move identically.
+
+  // Keep the guest at the wrapper's real layout pixels so free resize,
+  // fullscreen and window resize reflow the page instead of pinning it.
+  useEffect(() => {
+    if (!isElectron || !started) return;
+    const node = stageRef.current;
+    if (!node) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const width = Math.round(node.clientWidth);
+      const height = Math.round(node.clientHeight);
+      if (!width || !height) return;
+      setGuestBox(prev => prev && prev.width === width && prev.height === height
+        ? prev : { width, height });
+    };
+    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(measure); };
+    measure();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [started]);
   const [active, setActive] = useState(false);
   const [startUrl, setStartUrl] = useState(widget.url || "");
   const [draftUrl, setDraftUrl] = useState(widget.url || "");
   const [urlValue, setUrlValue] = useState(widget.url || "");
   const [error, setError] = useState("");
+  const lastHostNameRef = useRef("");
 
   const isHost = hosting || (!!mySocketId && hostState?.hostId === mySocketId);
-  const canStart = mode === "shared" || !widget.createdBy || widget.createdBy === currentUserId;
-  const isCreator = !widget.createdBy || widget.createdBy === currentUserId;
+  // Optimistically-created tabs render before their row is persisted. The
+  // authority cannot grant a share slot for an unknown widget, so register
+  // only once the save settles (the local browsing starts immediately).
+  const pendingCreate = widget.pending === true;
 
   // register with the server as host
   useEffect(() => {
-    if (!hosting) return;
+    if (!hosting || pendingCreate) return;
     hostTab(widget.id, hostInfoRef.current);
     return () => unhostTab(widget.id);
-  }, [hosting, widget.id]);
+  }, [hosting, widget.id, pendingCreate]);
 
   // someone else won the host slot -> stand down
   useEffect(() => {
@@ -461,21 +404,25 @@ function StreamedTabView({
   }, [hosting, hostState?.hostId, mySocketId]);
 
   useEffect(() => {
-    if (mode === "live" && !canStart && hosting) setHosting(false);
-  }, [canStart, hosting, mode]);
+    if (!canStart && hosting) setHosting(false);
+  }, [canStart, hosting]);
+
+  // Remember who was sharing so viewers can say "<name> paused sharing this tab".
+  useEffect(() => {
+    if (hostState?.hostName) lastHostNameRef.current = hostState.hostName;
+  }, [hostState?.hostName]);
 
   useEffect(() => {
-    if (hosting) return;
-    setReady(false);
+    if (started) return;
     const nextUrl = widget.url || "";
     setStartUrl(nextUrl);
     setDraftUrl(nextUrl);
     setUrlValue(nextUrl);
-  }, [widget.url, hosting]);
+  }, [widget.url, started]);
 
-  // host: wait for the webview
+  // host: wait for the webview (the owner keeps browsing while paused)
   useEffect(() => {
-    if (!isHost || !hostStateLoaded || !isElectron) return;
+    if (!started || !isElectron) return;
     const wv = webviewRef.current;
     if (!wv) return;
     const updateHistory = () => {
@@ -505,7 +452,7 @@ function StreamedTabView({
       wv.removeEventListener("did-navigate", onNavigate);
       wv.removeEventListener("did-navigate-in-page", onNavigate);
     };
-  }, [isHost, hostStateLoaded, startUrl]);
+  }, [started, startUrl]);
 
   // host: only capture/encode while someone is actually watching
   useEffect(() => {
@@ -517,25 +464,42 @@ function StreamedTabView({
     return () => clearTimeout(t);
   }, [viewerCount]);
 
-  // host: capture -> SFU
+  // host: direct transport lifecycle. Registering here (before capture) lets
+  // viewer requests queue until the first frame exists.
+  const directHostRef = useRef<DirectHost | null>(null);
+  useEffect(() => {
+    if (TAB_TRANSPORT !== "p2p" || !isHost || !isElectron || pendingCreate) return;
+    directHostRef.current = hostTabDirect(widget.id);
+    return () => {
+      directHostRef.current?.close();
+      directHostRef.current = null;
+    };
+  }, [isHost, pendingCreate, widget.id]);
+
+  // host: capture -> transport
   useEffect(() => {
     if (!isHost || !ready || !active || !isElectron) return;
     const wv = webviewRef.current;
     if (!wv) return;
     let cancelled = false;
     let capture: Capture | null = null;
-    let stopPublish: (() => Promise<void>) | null = null;
+    let stopPublish: (() => Promise<void> | void) | null = null;
     (async () => {
       try {
         const cap = await captureWebview(wv);
         if (cancelled) return cap.stop();
         capture = cap;
-        const published = await publishWidgetTrack(
-          widget.roomId, widget.id, cap.track, currentUserName
-        );
-        stopPublish = published.stop;
+        if (TAB_TRANSPORT === "p2p") {
+          directHostRef.current?.setTrack(cap.track);
+          stopPublish = () => { directHostRef.current?.setTrack(null); };
+        } else {
+          const published = await publishWidgetTrack(
+            widget.roomId, widget.id, cap.track, currentUserName
+          );
+          stopPublish = published.stop;
+        }
         if (cancelled) {
-          await published.stop();
+          await stopPublish?.();
           cap.stop();
         }
       } catch (err) {
@@ -550,16 +514,10 @@ function StreamedTabView({
     };
   }, [isHost, ready, active, widget.id, widget.roomId, currentUserName]);
 
-  // host: apply remote input (shared tabs)
-  useEffect(() => {
-    if (!isHost) return;
-    return onTabInput(widget.id, (input) => applyRemoteInput(webviewRef.current, input));
-  }, [isHost, widget.id]);
-
   const startHosting = useCallback(() => {
     setError("");
-    if (mode === "live" && !canStart) return;
-    const url = normalizeUrl(draftUrl || startUrl);
+    if (!canStart) return;
+    const url = normalizeUrl(draftUrl || startUrl || widget.url || "");
     if (!url) {
       setError("Enter a URL first.");
       return;
@@ -568,12 +526,14 @@ function StreamedTabView({
     setDraftUrl(url);
     setUrlValue(url);
     lastPersistedUrl.current = url;
+    setStarted(true);
     setHosting(true);
-  }, [canStart, draftUrl, mode, startUrl]);
+  }, [canStart, draftUrl, startUrl, widget.url]);
 
+  // Pause sharing: stop publishing and withdraw the host slot (viewers see
+  // "<name> paused sharing this tab") but keep the tab and its page mounted.
   const stopHosting = useCallback(() => {
     setHosting(false);
-    setReady(false);
     setActive(false);
   }, []);
 
@@ -585,38 +545,37 @@ function StreamedTabView({
     lastPersistedUrl.current = url;
     onUrlChange?.(widget.id, url);
     const wv = webviewRef.current;
-    if (isHost && wv) void wv.loadURL(url).catch(() => {});
+    if (wv) void wv.loadURL(url).catch(() => {});
     else setStartUrl(url);
-  }, [onUrlChange, widget.id, isHost]);
+  }, [onUrlChange, widget.id]);
 
-  const watched = viewerCount > 0 ? ` · ${viewerCount} watching` : "";
-  const statusLabel = isHost
-    ? (mode === "live" ? "Live" : "Hosting") + watched
-    : hostState?.hostId
-      ? mode === "live" ? `Watching ${hostState.hostName || "the host"}` : "Shared - click to control"
-      : "Offline";
 
   return (
-    <div className="widget-card h-full flex flex-col">
+    <div
+      className="widget-card h-full flex flex-col"
+      data-camera-guest="true"
+    >
       <SafariTabBar
-        url={isHost ? urlValue : hostState?.hostId ? widget.url : draftUrl}
-        onBack={isHost ? () => webviewRef.current?.goBack() : undefined}
-        onForward={isHost ? () => webviewRef.current?.goForward() : undefined}
-        onReload={isHost ? () => webviewRef.current?.reload() : undefined}
+        url={started ? urlValue : hostState?.hostId ? widget.url : draftUrl}
+        onBack={started && ready ? () => webviewRef.current?.goBack() : undefined}
+        onForward={started && ready ? () => webviewRef.current?.goForward() : undefined}
+        onReload={started && ready ? () => webviewRef.current?.reload() : undefined}
         onNavigate={navigate}
         onDelete={onDelete}
         onMaximize={onMaximize}
         maximized={maximized}
-        canGoBack={isHost && ready && history.back}
-        canGoForward={isHost && ready && history.forward}
-        canReload={isHost && ready}
-        editable={isElectron && hostStateLoaded && (isHost || (!hostState?.hostId && canStart))}
-        placeholder={mode === "live" ? "Live tab URL" : "Shared tab URL"}
+        canGoBack={started && ready && history.back}
+        canGoForward={started && ready && history.forward}
+        canReload={started && ready}
+        editable={isElectron && hostStateLoaded && (started || (!hostState?.hostId && canStart))}
+        placeholder="Tab URL"
+        live={hosting ? "on"
+          : hostState?.hostId && mySocketId && hostState.hostId !== mySocketId ? "unavailable"
+            : canStart ? "off" : "unavailable"}
+        onToggleLive={hosting ? stopHosting : startHosting}
       />
       <div className="widget-card-body flex-1 min-h-0 flex flex-col">
-        <div className="widget-drag-placeholder" aria-hidden style={{ display: isDragging ? "flex" : "none" }}>
-          <span className="text-small text-fg-muted">{mode === "live" ? "Live tab" : "Shared tab"}</span>
-        </div>
+        <div className="widget-drag-placeholder" aria-hidden style={{ display: isDragging && !isResizing ? "flex" : "none" }} />
 
         {!isElectron ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-1 px-4 text-center bg-surface">
@@ -626,19 +585,9 @@ function StreamedTabView({
           <div className="flex-1 flex items-center justify-center bg-surface">
             <div className="spinner" />
           </div>
-        ) : isHost ? (
+        ) : started ? (
           <>
-            <div className="flex-1 min-h-0 relative overflow-hidden">
-              <div className="absolute z-10 top-2 right-2 flex items-center gap-2 rounded-md bg-surface/95 border border-line px-2 py-1 shadow-sm">
-                <span className="status-dot" aria-label="Sharing is active" />
-                <span className="text-caption text-fg-muted">{statusLabel}</span>
-                <button type="button" onClick={stopHosting}
-                  className="tab-control text-caption text-danger hover:underline"
-                  title="Stop sharing this tab" aria-label="Stop sharing">
-                  <MonitorOff className="w-3.5 h-3.5 inline mr-1" />
-                  Stop
-                </button>
-              </div>
+            <div ref={stageRef} className="flex-1 min-h-0 relative overflow-hidden">
               {startUrl && browserPartition ? (
                 <webview
                   key={browserPartition + ":" + browserGeneration}
@@ -647,7 +596,11 @@ function StreamedTabView({
                   src={startUrl}
                   partition={browserPartition}
                   className="w-full h-full border-0"
-                  style={{ display: "inline-flex", width: "100%", height: "100%" }}
+                  style={{
+                    display: "inline-flex",
+                    width: guestBox ? `${guestBox.width}px` : "100%",
+                    height: guestBox ? `${guestBox.height}px` : "100%",
+                  }}
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center bg-surface">
@@ -662,37 +615,33 @@ function StreamedTabView({
         ) : hostState?.hostId ? (
           <ViewerSurface
             widget={widget}
-            mode={mode}
             hostName={hostState.hostName}
             userName={currentUserName}
             lodZoom={lodZoom}
           />
+        ) : lastHostNameRef.current ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-2 p-4">
+            <MonitorOff className="w-5 h-5 text-fg-subtle" />
+            <p className="text-small text-fg-muted text-center">
+              {lastHostNameRef.current} paused sharing this tab
+            </p>
+          </div>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 p-4">
-            {mode === "live" ? (
-              <MonitorSmartphone className="w-5 h-5 text-fg-subtle" />
-            ) : (
-              <Users className="w-5 h-5 text-fg-subtle" />
-            )}
-            <p className="text-small text-fg-muted text-center">
-              {mode === "live" ? "Go live from this tab" : "Start a shared tab"}
-            </p>
+            <MonitorSmartphone className="w-5 h-5 text-fg-subtle" />
+            <p className="text-small text-fg-muted text-center">Start streaming this tab</p>
             <p className="text-caption text-fg-subtle text-center">
-              {mode === "live"
-                ? "Only you can control it. Everyone else watches."
-                : "Anyone in the space can view and control it. Shared browsing uses a separate temporary profile."}
+              Only you can control it. Everyone else watches.
             </p>
             {!draftUrl && <p className="text-caption text-fg-muted">Enter a URL in the bar above.</p>}
             {canStart ? (
-              <button onClick={startHosting} className="btn btn-primary btn-sm">
-                {mode === "live" ? "Go live" : "Start shared tab"}
-              </button>
+              <button onClick={startHosting} className="btn btn-primary btn-sm">Go live</button>
             ) : (
               <p className="text-caption text-fg-subtle text-center">Waiting for the creator to start</p>
             )}
             {error && <p className="text-caption text-danger text-center">{error}</p>}
-            {mode === "live" && !isCreator && (
-              <p className="text-caption text-fg-subtle text-center">Only the creator can start this live tab.</p>
+            {!isCreator && (
+              <p className="text-caption text-fg-subtle text-center">Only the creator can start streaming this tab.</p>
             )}
           </div>
         )}

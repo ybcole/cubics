@@ -163,6 +163,54 @@ const bridge = Object.freeze({
     }
     return ipcRenderer.invoke("cubics:suggest", query);
   },
+  ai: {
+    providers() {
+      return ipcRenderer.invoke("cubics:ai-providers");
+    },
+    list() {
+      return ipcRenderer.invoke("cubics:ai-list");
+    },
+    add(payload) {
+      if (!payload || typeof payload !== "object") {
+        return Promise.reject(new TypeError("Invalid AI key"));
+      }
+      return ipcRenderer.invoke("cubics:ai-add", payload);
+    },
+    remove(id) {
+      if (typeof id !== "string" || !id || id.length > 128) {
+        return Promise.reject(new TypeError("Invalid AI key"));
+      }
+      return ipcRenderer.invoke("cubics:ai-remove", id);
+    },
+    chat(payload) {
+      if (!payload || typeof payload !== "object") {
+        return Promise.reject(new TypeError("Invalid AI request"));
+      }
+      return ipcRenderer.invoke("cubics:ai-chat", payload);
+    },
+    models(payload) {
+      if (!payload || typeof payload !== "object") {
+        return Promise.reject(new TypeError("Invalid AI model request"));
+      }
+      return ipcRenderer.invoke("cubics:ai-models", payload);
+    },
+    chatStream(payload, onDelta) {
+      if (!payload || typeof payload !== "object" || typeof onDelta !== "function") {
+        return Promise.reject(new TypeError("Invalid AI stream request"));
+      }
+      const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const listener = (_event, message) => {
+        if (message && message.requestId === requestId && message.type === "delta" &&
+            typeof message.text === "string") {
+          onDelta(message.text);
+        }
+      };
+      ipcRenderer.on("cubics:ai-stream", listener);
+      return ipcRenderer.invoke("cubics:ai-stream", { ...payload, requestId }).finally(() => {
+        ipcRenderer.removeListener("cubics:ai-stream", listener);
+      });
+    },
+  },
   getScreenshotSources() {
     return ipcRenderer.invoke("cubics:get-screenshots-sources");
   },

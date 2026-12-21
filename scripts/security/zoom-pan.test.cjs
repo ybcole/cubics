@@ -120,7 +120,7 @@ test('M10/M11 real page zoom stays render-free per frame and synchronizes scale 
  wheel();paint();tree=render();main=find(tree,node=>node.type==='main');
  main.props.onPointerDownCapture({target:{closest:()=>({})}});tree=render();
  assert.equal(flushes,1,'pending physical scale is synchronously committed before widget input');
- const parse=()=>{const m=style.transform.match(/translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)/);return{x:-Number(m[1]),y:-Number(m[2]),zoom:Number(m[3])};};
+ const parse=()=>{const m=style.transform.match(/translate3d\(([-\d.e]+)px, ([-\d.e]+)px, 0\) scale\(([-\d.e]+)\)/);return{x:-Number(m[1]),y:-Number(m[2]),zoom:Number(m[3])};};
  const widget=find(tree,node=>node.type?.name==='WidgetRenderer');near(widget.props.zoom,parse().zoom);
  main=find(tree,node=>node.type==='main');
  main.props.onPointerDown({clientX:100,clientY:100,pointerId:1,target:{closest:()=>null},currentTarget:element});

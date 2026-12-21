@@ -86,6 +86,10 @@ export default function SignUpPage() {
         strategy: "oauth_google",
         redirectUrl: `${window.location.origin}/sso-callback`,
         redirectUrlComplete: `${window.location.origin}/`,
+        // Always show Google's account chooser (mirrors sign-in), and never
+        // continue a stale Clerk sign-up.
+        oidcPrompt: "select_account",
+        continueSignUp: false,
       });
     } catch (err) {
       setError(clerkErrorMessage(err, "Google sign-up failed."));

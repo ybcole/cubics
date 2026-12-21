@@ -32,15 +32,17 @@ test("M05 media membership endpoint resolves DB widget type and verified creator
   const source=read("src/app/api/internal/realtime/membership/route.ts");
   assert.match(source,/select: \{ createdBy: true, type: true \}/);
   assert.match(source,/media\.host\.live/);
+  assert.match(source,/isLiveWidget/);
+  // Retired collaborative actions must still resolve to a live widget or deny.
   assert.match(source,/media\.host\.shared/);
   assert.match(source,/control\.send/);
-  assert.match(source,/isSharedWidget/);
-  assert.match(source,/isLiveWidget/);
+  assert.doesNotMatch(source,/isSharedWidget/);
   const socket=read("socket-server.cjs");
-  assert.match(socket,/event === "tab:join" \? "media\.view"/);
-  assert.match(socket,/event === "tab:input" \? "control\.send"/);
-  assert.match(socket,/tabViewers\.get\(widgetId\)\?\.has\(socket\.id\)/);
-  assert.match(socket,/sanitizeSharedInput\(input\)/);
+  assert.match(socket,/event === "tab:join" \|\| event === "rtc:request" \|\| event === "rtc:signal"/);
+  assert.match(socket,/socket\.on\("rtc:signal"/);
+  assert.match(socket,/socket\.on\("rtc:request"/);
+  assert.doesNotMatch(socket,/tab:input/);
+  assert.doesNotMatch(socket,/sanitizeSharedInput/);
 });
 
 test("M05 LiveKit viewing cannot publish and publisher grants are widget-scoped",()=>{

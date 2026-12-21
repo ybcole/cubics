@@ -31,8 +31,20 @@ efficiency gaps that would degrade long before provider limits:
   `@@index([createdBy])` on `Widget`. Mirror them as reviewed, unapplied SQL in
   `supabase/migrations/20261216110000_cubics_add_foreign_key_indexes.sql`.
 - **Pooling.** `DATABASE_URL` uses the **transaction** pooler (`:6543`) with
-  `?pgbouncer=true&connection_limit=1`; add `DIRECT_URL` (`:5432`) via
-  `directUrl` for migrations only. Documented in `.env.example`.
+  `?pgbouncer=true&connection_limit=10&pool_timeout=5`; add `DIRECT_URL`
+  (`:5432`) via `directUrl` for migrations only. Documented in `.env.example`.
+  A limit of `1` (the earlier default) starved the realtime membership checks
+  (Next and the socket service share the client): concurrent drags/cursor
+  samples produced `Timed out fetching a new connection`, which surfaced as
+  random live-tab pauses. A short `pool_timeout` fails fast instead of holding
+  requests for 20s: the socket keeps transient authority outages non-fatal and
+  the membership route coalesces duplicate lookups for 2s. An action check
+  already verifies room membership, so the socket no longer makes a separate
+  room lookup per event (half the queries). High-rate
+  `cursor:move`/`widget:update`/`rtc:signal` authorization is cached for 5s
+  and the passive recheck runs every 10s;
+  revocation still runs on the periodic membership recheck, and a transient
+  authority timeout is retried once and never treated as a revocation.
 - **Migration authority.** `supabase/migrations/` is the forward authority
   (see `prisma/migrations/README.md`). `npm run db:push` now refuses unless
   `CUBICS_ALLOW_DB_PUSH=1`.

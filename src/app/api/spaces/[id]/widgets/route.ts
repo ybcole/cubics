@@ -10,7 +10,10 @@ type WidgetPatch = {
   x?: number; y?: number; w?: number; h?: number; url?: string;
 };
 const writableFields = ["x", "y", "w", "h", "url"] as const;
-const kinds = new Set(["iframe", "tab-share", "shared-browser", "live-tab"]);
+// Only Personal (iframe) and streaming (live-tab) widgets can be created.
+// Collaborative shared tabs and the legacy tab-share card are retired; their
+// persisted rows stay readable but cannot be recreated.
+const kinds = new Set(["iframe", "live-tab"]);
 
 function validNumber(value: unknown, dimension = false): value is number {
   return typeof value === "number" && Number.isFinite(value) &&
@@ -63,6 +66,16 @@ export async function POST(request: Request, { params }: Params) {
       (body.type !== undefined && !kinds.has(body.type))) {
     return invalid("Invalid widget title, URL or type");
   }
+  // The client renders the tab optimistically and supplies the ID so the
+  // persisted row matches what is already on screen (no remount/reload).
+  let widgetId: string | undefined;
+  if (body.id !== undefined) {
+    if (typeof body.id !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.id)) {
+      return invalid("Invalid widget ID");
+    }
+    widgetId = body.id;
+  }
   const kind = body.type ?? "iframe";
   // Never accept a new cloud-stored Personal navigation destination or
   // private page title. Electron writes the URL to the OS-encrypted vault.
@@ -77,6 +90,7 @@ export async function POST(request: Request, { params }: Params) {
   try {
     const widget = await prisma.widget.create({
       data: {
+        ...(widgetId ? { id: widgetId } : {}),
         title: body.title.trim(), url: body.url, type: body.type ?? "iframe",
         x, y, w, h, roomId: id, createdBy: userId,
       },
