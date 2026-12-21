@@ -28,8 +28,8 @@ const SECTIONS = [
     description: "Choose the emails you receive from Cubics." },
   { id: "schedules", label: "Schedules", group: "General", icon: CalendarDays,
     description: "Keep your workspace routines in one place." },
-  { id: "ai", label: "AI keys", group: "General", icon: Sparkles,
-    description: "Bring your own AI provider key for AI chat." },
+  { id: "ai", label: "Model providers", group: "General", icon: Sparkles,
+    description: "Connect your own model providers with API keys that stay on this device." },
 ] as const;
 
 type SectionId = typeof SECTIONS[number]["id"];

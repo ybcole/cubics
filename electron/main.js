@@ -10,8 +10,8 @@ const { createRecoveryBundle, openRecoveryBundle } = require("./personal-navigat
 const { getOrCreateBrowserDeviceId, browserProfileDescriptor } = require("./browser-profile.cjs");
 const { PersonalNavigationVault, protectedVaultAvailable } = require("./personal-navigation-vault.cjs");
 const {
-  AiKeyStore, chatWithProvider, draftSecret, providerList,
-  streamChatWithProvider, validateKey,
+  AiConnectionStore, chatOnce, discoverModels, providerCatalog,
+  streamChat, testConnection,
 } = require("./ai-byok.cjs");
 
 // Device-local guest scope. It never represents a Clerk account and never
@@ -77,7 +77,7 @@ async function readSafeRecoveryFile(filePath) {
   } finally { await file.close(); }
 }
 function getAiKeyStore() {
-  if (!aiKeyStore) aiKeyStore = new AiKeyStore(app.getPath("userData"), safeStorage);
+  if (!aiKeyStore) aiKeyStore = new AiConnectionStore(app.getPath("userData"), safeStorage);
   return aiKeyStore;
 }
 
@@ -853,62 +853,74 @@ ipcMain.handle("cubics:clear-browser-data", (event, kind, widgetId, expectedUser
   return serializeBrowserTask(clear);
 });
 
-// BYOK AI chat (ADR-0020). Keys live only in the main process, encrypted by
-// safeStorage; the renderer receives provider metadata and completions only.
+// BYOK model providers (ADR-0024). Credentials live only in the main process,
+// encrypted with safeStorage; the renderer receives connections, models and
+// completions, never keys or headers.
 ipcMain.handle("cubics:ai-providers", (event) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  const store = getAiKeyStore();
-  return { available: store.available(), providers: providerList() };
+  return { available: getAiKeyStore().available(), providers: providerCatalog() };
 });
 
 ipcMain.handle("cubics:ai-list", (event) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
   const store = getAiKeyStore();
-  return { available: store.available(), entries: store.available() ? store.list() : [] };
+  return { available: store.available(), connections: store.list() };
 });
+
+function draftCredentials(draft) {
+  return { apiKey: draft.apiKey || "", headers: draft.headers || {} };
+}
+
+async function validateDraft(draft) {
+  const connection = {
+    ...draft,
+    baseUrl: draft.baseUrl,
+    wireApi: draft.wireApi,
+    authMode: draft.authMode,
+    models: draft.models || [],
+  };
+  return testConnection(connection, draftCredentials(draft));
+}
 
 ipcMain.handle("cubics:ai-add", async (event, payload) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  if (payload?.skipValidation === true) {
-    const entry = await getAiKeyStore().add(payload);
-    return { entry, verified: false, models: [], skipped: true };
+  const store = getAiKeyStore();
+  const draft = await store.build(payload, { requireKey: true });
+  const status = await validateDraft(draft);
+  if (status.status === "auth_failed") throw new Error(status.detail || "The provider rejected this API key");
+  if (status.status === "unreachable") throw new Error(status.detail || "The provider is unreachable");
+  const { connection } = await store.add(payload);
+  if (status.status === "connected" && status.models.length > 0) {
+    const updated = store.setModels(connection.id, status.models);
+    return { connection: updated || connection, status: status.status, models: status.models };
   }
-  // Validate before persisting: a key that the provider rejects must not be
-  // silently stored as if it worked.
-  const draft = await draftSecret(payload);
-  const validation = await validateKey(draft);
-  const entry = await getAiKeyStore().add(payload);
-  return { entry, verified: validation.verified, models: validation.models, probed: validation.probed === true };
+  return { connection, status: status.status, models: status.models };
 });
 
-ipcMain.handle("cubics:ai-models", async (event, payload) => {
+ipcMain.handle("cubics:ai-update", async (event, id, payload) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  const secret = typeof payload?.id === "string"
-    ? getAiKeyStore().secret(payload.id)
-    : await draftSecret(payload);
-  if (!secret) return { verified: false, models: [] };
-  return validateKey(secret);
-});
-
-ipcMain.handle("cubics:ai-stream", async (event, payload) => {
-  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  const secret = getAiKeyStore().secret(typeof payload?.id === "string" ? payload.id : "");
-  if (!secret) return { ok: false, error: "AI key not found" };
-  const requestId = typeof payload?.requestId === "string" ? payload.requestId.slice(0, 80) : "";
-  try {
-    const content = await streamChatWithProvider(secret, payload?.messages, {
-      onDelta: (text) => {
-        if (!requestId || event.sender.isDestroyed()) return;
-        try {
-          event.sender.send("cubics:ai-stream", { requestId, type: "delta", text });
-        } catch { /* window closed mid-stream */ }
-      },
-    });
-    return { ok: true, content };
-  } catch (error) {
-    const message = typeof error?.message === "string" ? error.message.slice(0, 200) : "AI request failed";
-    return { ok: false, error: message };
+  const store = getAiKeyStore();
+  if (typeof id !== "string") throw new Error("Invalid provider");
+  const existing = store.get(id);
+  if (!existing) throw new Error("Provider not found");
+  const draft = await store.build({
+    ...payload, id, createdAt: existing.createdAt, apiKey: "",
+  }, { requireKey: false });
+  const existingCredentials = store.credentials(id);
+  const credentials = {
+    apiKey: typeof payload?.apiKey === "string" && payload.apiKey.trim()
+      ? payload.apiKey.trim() : (existingCredentials?.apiKey || ""),
+    headers: payload?.headers !== undefined ? draft.headers : (existingCredentials?.headers || {}),
+  };
+  const status = await testConnection(draft, credentials);
+  if (status.status === "auth_failed") throw new Error(status.detail || "The provider rejected this API key");
+  if (status.status === "unreachable") throw new Error(status.detail || "The provider is unreachable");
+  const { connection } = await store.update(id, payload);
+  if (status.status === "connected" && status.models.length > 0) {
+    const updated = store.setModels(connection.id, status.models);
+    return { connection: updated || connection, status: status.status, models: status.models };
   }
+  return { connection, status: status.status, models: status.models };
 });
 
 ipcMain.handle("cubics:ai-remove", (event, id) => {
@@ -916,18 +928,81 @@ ipcMain.handle("cubics:ai-remove", (event, id) => {
   return { removed: getAiKeyStore().remove(id) };
 });
 
+ipcMain.handle("cubics:ai-test", async (event, id) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const store = getAiKeyStore();
+  const credentials = store.credentials(id);
+  if (!credentials) throw new Error("Provider not found");
+  const status = await testConnection(credentials.connection, credentials);
+  if (status.status === "connected" && status.models.length > 0) {
+    store.setModels(id, status.models);
+  }
+  return status;
+});
+
+ipcMain.handle("cubics:ai-set-models", (event, id, models) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  if (typeof id !== "string" || !Array.isArray(models)) throw new Error("Invalid models");
+  return getAiKeyStore().setModels(id, models);
+});
+
+ipcMain.handle("cubics:ai-models", async (event, id) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const store = getAiKeyStore();
+  const credentials = store.credentials(id);
+  if (!credentials) throw new Error("Provider not found");
+  const models = await discoverModels(credentials.connection, credentials);
+  store.setModels(id, models);
+  return { models };
+});
+
+function chatTarget(payload) {
+  const connectionId = typeof payload?.connectionId === "string"
+    ? payload.connectionId : typeof payload?.id === "string" ? payload.id : "";
+  const model = typeof payload?.model === "string" ? payload.model : "";
+  return { connectionId, model };
+}
+
 ipcMain.handle("cubics:ai-chat", async (event, payload) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const store = getAiKeyStore();
+  const { connectionId, model } = chatTarget(payload);
+  const credentials = store.credentials(connectionId);
+  if (!credentials) return { ok: false, error: "Provider not found" };
   try {
-    const store = getAiKeyStore();
-    const secret = store.secret(typeof payload?.id === "string" ? payload.id : "");
-    if (!secret) return { ok: false, error: "AI key not found" };
-    const content = await chatWithProvider(secret, payload?.messages);
+    const content = await chatOnce(credentials.connection, credentials, model, payload?.messages);
     return { ok: true, content };
   } catch (error) {
-    // Never surface request bodies, headers or the key itself.
     const message = typeof error?.message === "string" ? error.message.slice(0, 200) : "AI request failed";
     return { ok: false, error: message };
+  }
+});
+
+ipcMain.handle("cubics:ai-stream", async (event, payload) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const store = getAiKeyStore();
+  const { connectionId, model } = chatTarget(payload);
+  const credentials = store.credentials(connectionId);
+  if (!credentials) return { ok: false, error: "Provider not found" };
+  const requestId = typeof payload?.requestId === "string" ? payload.requestId.slice(0, 80) : "";
+  const controller = new AbortController();
+  const onDestroyed = () => controller.abort();
+  event.sender.once("destroyed", onDestroyed);
+  try {
+    const content = await streamChat(credentials.connection, credentials, model, payload?.messages, {
+      signal: controller.signal,
+      onDelta: (text) => {
+        if (!requestId || event.sender.isDestroyed()) return;
+        try { event.sender.send("cubics:ai-stream", { requestId, type: "delta", text }); }
+        catch { /* window closed mid-stream */ }
+      },
+    });
+    return { ok: true, content };
+  } catch (error) {
+    const message = typeof error?.message === "string" ? error.message.slice(0, 200) : "AI request failed";
+    return { ok: false, error: message };
+  } finally {
+    try { event.sender.removeListener("destroyed", onDestroyed); } catch { /* ignore */ }
   }
 });
 

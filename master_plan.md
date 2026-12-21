@@ -291,6 +291,7 @@ Establish a repeatable midrange macOS and Windows reference-device matrix early 
 - **M05.12** Provide new-chat and saved-chat history controls, automatic naming, and account-scoped deletion; keep space chat separate and AI text out of the realtime service.
 - **M05.13** Support OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and SSRF-guarded custom HTTPS endpoints in BYOK settings; keep keys main-only and never log them.
 - **M05.14** Validate BYOK keys on save, fetch provider model lists, stream replies for every supported style and retry 429/5xx with bounded backoff.
+- **M05.15** Model providers as Copilot-style connections: provider-specific forms for custom/OpenAI/Anthropic/Azure/Foundry/Ollama, explicit loopback policy, Azure CLI auth, encrypted keys/headers, connection statuses and model discovery.
 
 **Exit criteria (both mandatory):**
 

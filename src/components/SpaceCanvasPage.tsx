@@ -33,7 +33,7 @@ import { canvasWork } from "@/lib/canvas/deferred-work";
 import { createCameraGesture } from "@/lib/canvas/camera-gesture";
 import { cameraForTab, canNavigateCanvas, findDirectionalTab, keyDirection, tabCenter } from "@/lib/canvas/directional-navigation";
 import { createWindowCameraMotion } from "@/lib/canvas/camera-motion";
-import type { AiKeyEntry, Widget } from "@/types";
+import type { Widget } from "@/types";
 import { buildAiContext } from "@/lib/ai/context-window";
 import { Modal } from "@/components/ui/Modal";
 import { AppHeader } from "@/components/AppHeader";
@@ -89,8 +89,10 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   // Space chat and AI chat are separate threads. AI messages stay on this
   // device and are never emitted to the realtime service.
   const [chatMode, setChatMode] = useState<"space" | "ai">("space");
-  const [aiEntries, setAiEntries] = useState<AiKeyEntry[]>([]);
-  const [aiEntryId, setAiEntryId] = useState("");
+  const [aiChoices, setAiChoices] = useState<Array<{
+    connectionId: string; model: string; label: string;
+  }>>([]);
+  const [aiTarget, setAiTarget] = useState("");
   const [aiMessages, setAiMessages] = useState<Array<{
     id: string; role: "user" | "assistant" | "system"; content: string; createdAt: string;
   }>>([]);
@@ -1032,12 +1034,19 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   };
 
   const refreshAiEntries = useCallback(async () => {
-    if (!window.cubics?.ai) { setAiEntries([]); setAiEntryId(""); return; }
+    if (!window.cubics?.ai) { setAiChoices([]); setAiTarget(""); return; }
     try {
       const result = await window.cubics.ai.list();
-      setAiEntries(result.entries);
-      setAiEntryId((current) => result.entries.some((entry) => entry.id === current)
-        ? current : (result.entries[0]?.id ?? ""));
+      const choices = (result.connections || []).flatMap((connection) =>
+        connection.models.map((model) => ({
+          connectionId: connection.id,
+          model,
+          label: `${connection.name} · ${model}`,
+        })));
+      setAiChoices(choices);
+      setAiTarget((current) => choices.some((choice) => `${choice.connectionId}::${choice.model}` === current)
+        ? current
+        : (choices[0] ? `${choices[0].connectionId}::${choices[0].model}` : ""));
     } catch { /* keep the last known list */ }
   }, []);
 
@@ -1139,7 +1148,8 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   const sendAiMessage = useCallback(async (content: string) => {
     if (aiBusy) return;
     if (!window.cubics?.ai) { setAiError("AI chat requires the Cubics desktop app."); return; }
-    if (!aiEntryId) { setAiError("Add an AI provider key in Settings to start."); return; }
+    const target = aiChoices.find((choice) => `${choice.connectionId}::${choice.model}` === aiTarget);
+    if (!target) { setAiError("Configure a provider and models in Settings to start."); return; }
     const createdAt = new Date().toISOString();
     const userMessage = {
       id: globalThis.crypto?.randomUUID?.() ?? `ai-${Date.now()}-user`,
@@ -1178,7 +1188,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
           createdAt: new Date().toISOString(),
         }].slice(-200));
         const reply = await window.cubics.ai.chatStream(
-          { id: aiEntryId, messages: providerMessages },
+          { connectionId: target.connectionId, model: target.model, messages: providerMessages },
           (delta) => {
             assistantText += delta;
             setAiMessages((prev) => prev.map((message) => message.id === assistantId
@@ -1193,7 +1203,9 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
           throw new Error(reply.error || "AI request failed.");
         }
       } else {
-        const reply = await window.cubics.ai.chat({ id: aiEntryId, messages: providerMessages });
+        const reply = await window.cubics.ai.chat({
+          connectionId: target.connectionId, model: target.model, messages: providerMessages,
+        });
         if (reply.ok && reply.content) {
           assistantText = reply.content;
           setAiMessages((prev) => [...prev, {
@@ -1206,8 +1218,9 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       }
     } catch (error) {
       setAiError(error instanceof Error ? error.message : "AI request failed.");
+      assistantText = "";
       if (placeholderAdded) {
-        setAiMessages((prev) => prev.filter((message) => message.id !== assistantId || message.content.length > 0));
+        setAiMessages((prev) => prev.filter((message) => message.id !== assistantId));
       }
     }
     try {
@@ -1225,7 +1238,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     } finally {
       setAiBusy(false);
     }
-  }, [aiBusy, aiEntryId, aiMessages, aiThreadId, refreshAiThreads]);
+  }, [aiBusy, aiChoices, aiTarget, aiMessages, aiThreadId, refreshAiThreads]);
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1823,9 +1836,9 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                     {aiThreadLoading && <div className="chat-status">Loading chat…</div>}
                     {!aiThreadLoading && aiMessages.length === 0 && (
                       <div className="chat-status">
-                        {aiEntries.length > 0
+                        {aiChoices.length > 0
                           ? "Ask your AI anything. Chats are saved to your account."
-                          : "Add an AI provider key in Settings to start."}
+                          : "Configure a provider and models in Settings to start."}
                       </div>
                     )}
                     {aiMessages.map((message) => (
@@ -1887,8 +1900,8 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                 type="submit"
                 aria-label="Send message"
                 onMouseDown={(e) => e.preventDefault()}
-                disabled={!newMessage.trim() || (chatMode === "ai" && (aiBusy || !aiEntryId))}
-                className={`chat-send ${newMessage.trim() && (chatMode !== "ai" || (!!aiEntryId && !aiBusy)) ? "chat-send-ready" : ""}`}
+                disabled={!newMessage.trim() || (chatMode === "ai" && (aiBusy || !aiTarget))}
+                className={`chat-send ${newMessage.trim() && (chatMode !== "ai" || (!!aiTarget && !aiBusy)) ? "chat-send-ready" : ""}`}
               >
                 <ArrowUp className="w-4 h-4" />
               </button>
@@ -1898,13 +1911,14 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                 <select
                   className="chat-ai-select"
                   aria-label="AI model"
-                  value={aiEntryId}
-                  onChange={(e) => setAiEntryId(e.target.value)}
+                  value={aiTarget}
+                  onChange={(e) => setAiTarget(e.target.value)}
                   onMouseDown={(e) => e.stopPropagation()}
                 >
-                  {aiEntries.length === 0 && <option value="">No AI keys</option>}
-                  {aiEntries.map((entry) => (
-                    <option key={entry.id} value={entry.id}>{entry.label} · {entry.model}</option>
+                  {aiChoices.length === 0 && <option value="">No models configured</option>}
+                  {aiChoices.map((choice) => (
+                    <option key={`${choice.connectionId}::${choice.model}`}
+                      value={`${choice.connectionId}::${choice.model}`}>{choice.label}</option>
                   ))}
                 </select>
                 <button
@@ -1917,7 +1931,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                     window.dispatchEvent(new CustomEvent("cubics:open-settings", { detail: { section: "ai" } }));
                   }}
                 >
-                  Add key
+                  Providers
                 </button>
               </div>
             )}

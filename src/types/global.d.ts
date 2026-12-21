@@ -49,22 +49,21 @@ declare global {
       onBrowserDataCleared: (callback: (detail: { kind: "personal" | "tab" | "shared"; userId: string; widgetId: string | null }) => void) => () => void;
       ai: {
         providers: () => Promise<{ available: boolean; providers: import("./index").AiProviderPreset[] }>;
-        list: () => Promise<{ available: boolean; entries: import("./index").AiKeyEntry[] }>;
-        add: (payload: {
-          provider: string; model: string; label?: string; apiKey: string;
-          style?: string; baseUrl?: string; authStyle?: string; skipValidation?: boolean;
-        }) => Promise<{ entry: import("./index").AiKeyEntry; verified: boolean; models: string[]; probed?: boolean; skipped?: boolean }>;
-        models: (payload: {
-          id?: string; provider?: string; model?: string; apiKey?: string;
-          style?: string; baseUrl?: string; authStyle?: string;
-        }) => Promise<{ verified: boolean; models: string[] }>;
+        list: () => Promise<{ available: boolean; connections: import("./index").AiConnection[] }>;
+        add: (payload: Record<string, unknown>) => Promise<import("./index").AiConnectionResult>;
+        update: (id: string, payload: Record<string, unknown>) => Promise<import("./index").AiConnectionResult>;
         remove: (id: string) => Promise<{ removed: boolean }>;
+        test: (id: string) => Promise<import("./index").AiTestResult>;
+        models: (id: string) => Promise<{ models: string[] }>;
+        setModels: (id: string, models: string[]) => Promise<import("./index").AiConnection | null>;
         chat: (payload: {
-          id: string;
+          connectionId: string;
+          model: string;
           messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
         }) => Promise<import("./index").AiChatReply>;
         chatStream: (payload: {
-          id: string;
+          connectionId: string;
+          model: string;
           messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
         }, onDelta: (text: string) => void) => Promise<import("./index").AiChatReply>;
       };

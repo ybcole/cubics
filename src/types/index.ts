@@ -80,21 +80,42 @@ export interface WebSocketMessage {
 export interface AiProviderPreset {
   id: string;
   label: string;
-  styles: string[];
-  defaultStyle: string;
-  models: string[];
-  custom: boolean;
+  description: string;
+  defaultName: string;
+  baseUrl: string;
+  wireApis: string[];
+  authModes: string[];
+  local: boolean;
+  azure: boolean;
 }
 
-/** Public metadata for a stored BYOK key; the key itself never leaves main. */
-export interface AiKeyEntry {
+export interface AiConnection {
   id: string;
-  provider: string;
-  style: string;
-  label: string;
-  model: string;
-  baseUrl?: string;
-  authStyle?: string;
+  type: string;
+  name: string;
+  baseUrl: string;
+  wireApi: string;
+  authMode: string;
+  models: string[];
+  azureDeployment?: string;
+  azureApiVersion?: string;
+  hasKey: boolean;
+  hasHeaders: boolean;
+  local: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiConnectionResult {
+  connection: AiConnection;
+  status: string;
+  models: string[];
+}
+
+export interface AiTestResult {
+  status: string;
+  models: string[];
+  detail?: string;
 }
 
 export interface AiChatReply {

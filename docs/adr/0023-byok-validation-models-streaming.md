@@ -11,6 +11,10 @@ from AI clients.
 
 ## Decision
 
+> Superseded in part by [ADR-0024](0024-copilot-style-provider-connections.md):
+> validation, model discovery and streaming remain, but generation calls are
+> no longer retried and connections own multiple models.
+
 1. **Validate on add.** Before persisting, the main process reads
    `GET {base}/models` with the draft key. If that endpoint is restricted
    (401/403/404/405), a **one-token completion** probes authentication before

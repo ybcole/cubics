@@ -1,127 +1,126 @@
 "use strict";
 
 /**
- * BYOK AI chat (ADR-0020/0022).
+ * BYOK model providers (ADR-0024).
  *
- * Owns the only copy of provider API keys: encrypted-at-rest with Electron
- * safeStorage inside the app's userData directory. Keys never enter the
- * renderer, the socket, Supabase or any Cubics server. Chat requests go
- * directly from the main process to the provider the user configured.
+ * Main-process only: provider connections (non-secret config), encrypted API
+ * keys and encrypted custom headers. The renderer receives metadata, model ids
+ * and completions — never credentials. Requests go directly to the provider.
  *
- * Supported request shapes: OpenAI Chat Completions, OpenAI Responses and
- * Anthropic Messages. Niche providers work through a custom HTTPS base URL
- * with the same shapes. Custom hosts are SSRF-checked before every request.
+ * v2 store: one provider connection can expose many models. v1 files (one entry
+ * per model) are migrated on read; the original encrypted keys are preserved.
  */
 const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
+const http = require("node:http");
+const https = require("node:https");
 const dns = require("node:dns/promises");
+const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 
-const STYLE_LABELS = Object.freeze({
-  chat: "Chat Completions",
-  responses: "Responses",
-  anthropic: "Messages",
-});
-
-const PROVIDERS = Object.freeze({
-  openai: {
-    label: "OpenAI",
-    baseUrl: "https://api.openai.com/v1",
-    styles: ["chat", "responses"],
-    models: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
+const PROVIDER_TYPES = Object.freeze({
+  custom: {
+    label: "Custom endpoint",
+    description: "Any OpenAI-compatible HTTP endpoint (vLLM, OpenRouter, fine-tune, etc.).",
+    defaultName: "Custom endpoint",
+    wireApis: ["chat", "responses"],
+    authModes: ["api-key", "none"],
+    local: false,
   },
   anthropic: {
     label: "Anthropic",
-    baseUrl: "https://api.anthropic.com/v1",
-    styles: ["anthropic"],
-    models: ["claude-sonnet-4-5", "claude-haiku-4-5"],
+    description: "Hosted Claude models over the Messages API.",
+    defaultName: "Anthropic",
+    baseUrl: "https://api.anthropic.com",
+    wireApis: ["anthropic"],
+    authModes: ["api-key"],
+    local: false,
   },
-  groq: {
-    label: "Groq",
-    baseUrl: "https://api.groq.com/openai/v1",
-    styles: ["chat"],
-    models: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
+  "azure-openai": {
+    label: "Azure OpenAI",
+    description: "Azure-hosted OpenAI deployments with an API key.",
+    defaultName: "Azure OpenAI",
+    wireApis: ["chat", "responses"],
+    authModes: ["api-key"],
+    azure: true,
+    local: false,
   },
-  mistral: {
-    label: "Mistral",
-    baseUrl: "https://api.mistral.ai/v1",
-    styles: ["chat"],
-    models: ["mistral-small-latest", "mistral-large-latest"],
+  foundry: {
+    label: "Microsoft Foundry",
+    description: "Microsoft Foundry hosted models with API key, Azure CLI or no auth.",
+    defaultName: "Microsoft Foundry",
+    wireApis: ["chat", "responses"],
+    authModes: ["api-key", "azure-cli", "none"],
+    local: false,
   },
-  openrouter: {
-    label: "OpenRouter",
-    baseUrl: "https://openrouter.ai/api/v1",
-    styles: ["chat"],
-    models: ["openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet"],
+  "foundry-local": {
+    label: "Foundry Local",
+    description: "Local runtime with no API key, over an OpenAI-compatible endpoint.",
+    defaultName: "Foundry Local",
+    baseUrl: "http://localhost:5273/v1",
+    wireApis: ["chat"],
+    authModes: ["none"],
+    local: true,
   },
-  together: {
-    label: "Together",
-    baseUrl: "https://api.together.xyz/v1",
-    styles: ["chat"],
-    models: ["meta-llama/Llama-3.3-70B-Instruct-Turbo"],
+  ollama: {
+    label: "Ollama (local)",
+    description: "Local runtime with no API key, over the OpenAI-compatible /v1 endpoint.",
+    defaultName: "Ollama (local)",
+    baseUrl: "http://localhost:11434/v1",
+    wireApis: ["chat"],
+    authModes: ["none"],
+    local: true,
   },
-  deepseek: {
-    label: "DeepSeek",
-    baseUrl: "https://api.deepseek.com/v1",
-    styles: ["chat"],
-    models: ["deepseek-chat", "deepseek-reasoner"],
-  },
-  xai: {
-    label: "xAI",
-    baseUrl: "https://api.x.ai/v1",
-    styles: ["chat"],
-    models: ["grok-2-latest"],
-  },
-  custom: {
-    label: "Custom (OpenAI/Anthropic-compatible)",
-    baseUrl: null,
-    styles: ["chat", "responses", "anthropic"],
-    models: [],
+  openai: {
+    label: "OpenAI",
+    description: "Hosted models over the Chat Completions API.",
+    defaultName: "OpenAI",
+    baseUrl: "https://api.openai.com/v1",
+    wireApis: ["chat", "responses"],
+    authModes: ["api-key"],
+    local: false,
   },
 });
 
-const MAX_MESSAGES = 200;
-const MAX_MESSAGE_CHARS = 12000;
-const MAX_TOTAL_CHARS = 100000;
+const MAX_MODELS = 500;
+const MAX_MODEL_CHARS = 160;
+const MAX_RESPONSE_BYTES = 262144;
+const MAX_SSE_BUFFER = 262144;
+const MAX_SSE_EVENT = 65536;
 const MAX_RESPONSE_CHARS = 20000;
-const MAX_RESPONSE_BYTES = 200000;
-const REQUEST_TIMEOUT_MS = 45000;
-const MODEL_PATTERN = /^[A-Za-z0-9._:/-]{1,120}$/;
-const BLOCKED_HOSTS = new Set([
-  "localhost", "metadata.google.internal", "metadata", "instance-data",
-]);
+const REQUEST_TIMEOUT_MS = 60000;
+const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$/;
+const AZURE_API_VERSION = "2024-10-21";
 
-function providerList() {
-  return Object.entries(PROVIDERS).map(([id, value]) => ({
+const LEGACY_BASE_URLS = {
+  openai: "https://api.openai.com/v1",
+  groq: "https://api.groq.com/openai/v1",
+  mistral: "https://api.mistral.ai/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+  together: "https://api.together.xyz/v1",
+  deepseek: "https://api.deepseek.com/v1",
+  xai: "https://api.x.ai/v1",
+  anthropic: "https://api.anthropic.com",
+};
+
+function providerCatalog() {
+  return Object.entries(PROVIDER_TYPES).map(([id, value]) => ({
     id,
     label: value.label,
-    styles: [...value.styles],
-    defaultStyle: value.styles[0],
-    models: [...value.models],
-    custom: id === "custom",
+    description: value.description,
+    defaultName: value.defaultName,
+    baseUrl: value.baseUrl || "",
+    wireApis: [...value.wireApis],
+    authModes: [...value.authModes],
+    local: value.local === true,
+    azure: value.azure === true,
   }));
 }
 
-function normalizeMessages(messages) {
-  if (!Array.isArray(messages) || messages.length === 0 || messages.length > MAX_MESSAGES) {
-    throw new Error("Invalid conversation");
-  }
-  let total = 0;
-  const normalized = messages.map((message) => {
-    const role = message?.role;
-    const content = message?.content;
-    if (!["user", "assistant", "system"].includes(role) ||
-        typeof content !== "string") {
-      throw new Error("Invalid conversation");
-    }
-    const trimmed = content.trim();
-    if (!trimmed || trimmed.length > MAX_MESSAGE_CHARS) throw new Error("Invalid conversation");
-    total += trimmed.length;
-    return { role, content: trimmed };
-  });
-  if (total > MAX_TOTAL_CHARS) throw new Error("Conversation is too long");
-  return normalized;
+function isLoopbackHost(host) {
+  const value = String(host || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\./g, "");
+  return value === "localhost" || value === "127001" || value === "::1" || /^127\d+$/.test(value);
 }
 
 function isPrivateAddress(address) {
@@ -143,30 +142,67 @@ function isPrivateAddress(address) {
     const lower = address.toLowerCase().split("%")[0];
     if (["::", "::1"].includes(lower)) return true;
     if (lower.startsWith("::ffff:")) return isPrivateAddress(lower.slice(7));
-    if (/^f[cd]/.test(lower)) return true;               // fc00::/7
-    if (/^fe[89ab]/.test(lower)) return true;            // fe80::/10
-    if (lower.startsWith("ff")) return true;             // multicast
+    if (/^f[cd]/.test(lower)) return true;
+    if (/^fe[89ab]/.test(lower)) return true;
+    if (lower.startsWith("ff")) return true;
     return false;
   }
   return true;
 }
 
-/**
- * Custom base URLs must be public HTTPS (no credentials, query, fragment or
- * redirects). DNS results are checked so a public name cannot resolve into a
- * private/loopback/metadata address.
- */
-async function assertSafeBaseUrl(raw, lookupImpl = dns.lookup) {
+function normalizeLookupRecords(records) {
+  if (!Array.isArray(records) || records.length === 0) {
+    throw new Error("AI endpoint host could not be resolved");
+  }
+  const normalized = [];
+  for (const record of records) {
+    const address = typeof record === "string" ? record
+      : record && typeof record.address === "string" ? record.address : "";
+    const family = net.isIP(address);
+    if (!family) throw new Error("AI endpoint DNS returned an invalid address");
+    normalized.push({ address, family });
+  }
+  return normalized;
+}
+
+/** Return a dns lookup compatible callback for a pinned address. Node may call
+ * the lookup with `all: true`, which requires an array result — returning a
+ * single address in that case throws `Invalid IP address: undefined`. */
+function createPinnedLookup(pinned) {
+  return (_hostname, options, callback) => {
+    if (options?.all) {
+      callback(null, [{ address: pinned.address, family: pinned.family }]);
+      return;
+    }
+    callback(null, pinned.address, pinned.family);
+  };
+}
+
+/** Validate a provider base URL. Local provider types get an explicit loopback
+ * policy; remote/custom endpoints must be public HTTPS. */
+async function assertProviderUrl(raw, { local = false, lookupImpl = dns.lookup } = {}) {
   let url;
-  try { url = new URL(String(raw).trim()); } catch { throw new Error("Enter a valid HTTPS endpoint"); }
-  if (url.protocol !== "https:") throw new Error("AI endpoints must use HTTPS");
-  if (url.username || url.password || url.hash || url.search) {
-    throw new Error("AI endpoint cannot include credentials, a query or a fragment");
+  const text = String(raw || "").trim();
+  try { url = new URL(text); } catch { throw new Error("Enter a valid base URL"); }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error("The base URL cannot include credentials, a query or a fragment");
   }
   const host = url.hostname.toLowerCase().replace(/\.$/, "");
-  if (!host || BLOCKED_HOSTS.has(host) || host.endsWith(".localhost") ||
+  if (local) {
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      throw new Error("Local providers must use http://localhost or https://localhost");
+    }
+    if (!isLoopbackHost(host)) throw new Error("Local providers must use localhost, 127.0.0.1 or [::1]");
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  }
+  if (url.protocol !== "https:") throw new Error("Remote AI endpoints must use HTTPS");
+  if (!host || host === "localhost" || host === "metadata.google.internal" || host === "metadata" ||
+      host === "instance-data" || host.endsWith(".localhost") ||
       host.endsWith(".local") || host.endsWith(".internal")) {
     throw new Error("AI endpoint must be a public host");
+  }
+  if (/\/(chat\/completions|responses|messages)$/.test(url.pathname.replace(/\/+$/, ""))) {
+    throw new Error("Enter the base URL without /chat/completions, /responses or /messages");
   }
   if (net.isIP(host)) {
     if (isPrivateAddress(host)) throw new Error("AI endpoint must be a public host");
@@ -174,137 +210,456 @@ async function assertSafeBaseUrl(raw, lookupImpl = dns.lookup) {
     let records;
     try { records = await lookupImpl(host, { all: true, verbatim: true }); }
     catch { throw new Error("AI endpoint host could not be resolved"); }
-    if (!Array.isArray(records) || records.length === 0 ||
-        records.some((record) => isPrivateAddress(record?.address))) {
+    const resolved = normalizeLookupRecords(records);
+    if (resolved.some((record) => isPrivateAddress(record.address))) {
       throw new Error("AI endpoint must be a public host");
     }
   }
-  const pathname = url.pathname.replace(/\/+$/, "");
-  if (/\/chat\/completions$|\/responses$|\/messages$/.test(pathname)) {
-    throw new Error("Enter the base URL without /chat/completions, /responses or /messages");
-  }
-  return `${url.origin}${pathname}`;
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
-function publicEntry(entry) {
+function parseHeaders(raw) {
+  if (raw === undefined || raw === null || raw === "") return {};
+  let value = raw;
+  if (typeof raw === "string") {
+    try { value = JSON.parse(raw); } catch { throw new Error("Custom headers must be valid JSON"); }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Custom headers must be a JSON object");
+  }
+  const headers = {};
+  for (const [key, headerValue] of Object.entries(value)) {
+    if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,80}$/.test(key)) {
+      throw new Error(`Invalid custom header name: ${key}`);
+    }
+    if (["host", "content-length", "transfer-encoding", "connection"].includes(key.toLowerCase())) {
+      throw new Error(`Custom header ${key} is not allowed`);
+    }
+    if (typeof headerValue !== "string" || headerValue.length > 2048 || /[\r\n]/.test(headerValue)) {
+      throw new Error(`Invalid value for custom header ${key}`);
+    }
+    headers[key] = headerValue;
+  }
+  if (JSON.stringify(headers).length > 4096) throw new Error("Custom headers are too large");
+  return headers;
+}
+
+function normalizeModels(models) {
+  if (!Array.isArray(models)) return [];
+  return [...new Set(models
+    .filter((model) => typeof model === "string")
+    .map((model) => model.trim())
+    .filter((model) => MODEL_PATTERN.test(model)))]
+    .slice(0, MAX_MODELS);
+}
+
+function publicConnection(connection) {
   return {
-    id: entry.id,
-    provider: entry.provider,
-    style: entry.style || (PROVIDERS[entry.provider]?.styles[0] ?? "chat"),
-    label: entry.label,
-    model: entry.model,
-    ...(entry.provider === "custom" && entry.baseUrl ? { baseUrl: entry.baseUrl } : {}),
-    ...(entry.authStyle ? { authStyle: entry.authStyle } : {}),
+    id: connection.id,
+    type: connection.type,
+    name: connection.name,
+    baseUrl: connection.baseUrl,
+    wireApi: connection.wireApi,
+    authMode: connection.authMode,
+    models: normalizeModels(connection.models),
+    ...(connection.azureDeployment ? { azureDeployment: connection.azureDeployment } : {}),
+    ...(connection.azureApiVersion ? { azureApiVersion: connection.azureApiVersion } : {}),
+    hasKey: typeof connection.keyEnc === "string" && connection.keyEnc.length > 0,
+    hasHeaders: typeof connection.headersEnc === "string" && connection.headersEnc.length > 0,
+    local: PROVIDER_TYPES[connection.type]?.local === true,
+    createdAt: connection.createdAt,
+    updatedAt: connection.updatedAt,
   };
 }
 
-class AiKeyStore {
+class AiConnectionStore {
   constructor(userDataPath, safeStorage, filePath, lookupImpl = dns.lookup) {
     this.safeStorage = safeStorage;
-    this.file = filePath || path.join(userDataPath, "ai-keys.json");
     this.lookup = lookupImpl;
+    this.file = filePath || path.join(userDataPath, "ai-keys.json");
   }
 
   available() {
     try { return this.safeStorage.isEncryptionAvailable() === true; } catch { return false; }
   }
 
-  #load() {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.file, "utf8"));
-      if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.entries)) return [];
-      return parsed.entries.filter((entry) => {
-        const preset = PROVIDERS[entry?.provider];
-        if (!entry || !preset || typeof entry.id !== "string" ||
-            typeof entry.label !== "string" || typeof entry.model !== "string" ||
-            typeof entry.key !== "string") return false;
-        const style = entry.style || preset.styles[0];
-        if (!preset.styles.includes(style)) return false;
-        if (entry.provider === "custom" && typeof entry.baseUrl !== "string") return false;
-        return true;
-      });
-    } catch { return []; }
+  #readRaw() {
+    try { return JSON.parse(fs.readFileSync(this.file, "utf8")); } catch { return null; }
   }
 
-  #save(entries) {
+  #load() {
+    const parsed = this.#readRaw();
+    if (!parsed) return [];
+    if (parsed.version === 2 && Array.isArray(parsed.connections)) {
+      return parsed.connections.filter((item) => item && typeof item.id === "string" &&
+        PROVIDER_TYPES[item.type] && typeof item.name === "string" &&
+        typeof item.baseUrl === "string" && typeof item.wireApi === "string" &&
+        typeof item.authMode === "string");
+    }
+    if (Array.isArray(parsed.entries)) {
+      // Backward-compatible v1 migration: each old model entry becomes one
+      // connection that exposes that model.
+      return parsed.entries.map((entry) => {
+        const legacy = String(entry?.provider || "custom");
+        const type = legacy === "anthropic" ? "anthropic"
+          : legacy === "custom" ? "custom" : "openai";
+        const preset = PROVIDER_TYPES[type];
+        return {
+          id: entry.id || randomUUID(),
+          type,
+          name: entry.label || preset.defaultName,
+          baseUrl: entry.baseUrl || LEGACY_BASE_URLS[legacy] || preset.baseUrl || "https://api.openai.com/v1",
+          wireApi: entry.style === "responses" ? "responses"
+            : entry.style === "anthropic" ? "anthropic" : "chat",
+          authMode: "api-key",
+          authStyle: entry.authStyle === "x-api-key" || entry.authStyle === "api-key"
+            ? entry.authStyle : undefined,
+          models: [entry.model].filter(Boolean),
+          keyEnc: entry.key,
+          headersEnc: undefined,
+          createdAt: entry.createdAt || new Date().toISOString(),
+          updatedAt: entry.createdAt || new Date().toISOString(),
+        };
+      }).filter((item) => item.keyEnc);
+    }
+    return [];
+  }
+
+  #save(connections) {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temporary = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify({ version: 1, entries }), { mode: 0o600 });
+    fs.writeFileSync(temporary, JSON.stringify({ version: 2, connections }), { mode: 0o600 });
     fs.renameSync(temporary, this.file);
   }
 
   list() {
-    return this.#load().map(publicEntry);
+    return this.#load().map(publicConnection);
+  }
+
+  get(id) {
+    return this.#load().find((item) => item.id === id) || null;
+  }
+
+  async build(input, { requireKey = true } = {}) {
+    const type = input?.type;
+    const preset = PROVIDER_TYPES[type];
+    if (!preset) throw new Error("Unsupported provider type");
+    const name = (typeof input?.name === "string" && input.name.trim())
+      ? input.name.trim().slice(0, 60) : preset.defaultName;
+    const wireApi = typeof input?.wireApi === "string" && input.wireApi
+      ? input.wireApi : preset.wireApis[0];
+    if (!preset.wireApis.includes(wireApi)) throw new Error("Unsupported wire API for this provider");
+    const authMode = typeof input?.authMode === "string" && input.authMode
+      ? input.authMode : preset.authModes[0];
+    if (!preset.authModes.includes(authMode)) throw new Error("Unsupported authentication for this provider");
+    const rawBase = input?.baseUrl || preset.baseUrl;
+    if (!rawBase) throw new Error("Enter a base URL");
+    const baseUrl = await assertProviderUrl(rawBase, {
+      local: preset.local === true, lookupImpl: this.lookup,
+    });
+    const azureDeployment = preset.azure ? String(input?.azureDeployment || "").trim() : "";
+    const azureApiVersion = preset.azure ? String(input?.azureApiVersion || AZURE_API_VERSION).trim() : "";
+    if (preset.azure && (!azureDeployment || !MODEL_PATTERN.test(azureDeployment))) {
+      throw new Error("Enter the Azure deployment name");
+    }
+    if (preset.azure && !/^[0-9A-Za-z.-]{1,40}$/.test(azureApiVersion)) {
+      throw new Error("Enter a valid Azure API version");
+    }
+    const apiKey = typeof input?.apiKey === "string" ? input.apiKey.trim() : "";
+    if (requireKey && authMode === "api-key" && type !== "custom" &&
+        (apiKey.length < 8 || apiKey.length > 512 || /[\r\n]/.test(apiKey))) {
+      throw new Error("Enter a valid API key");
+    }
+    if (apiKey && (apiKey.length > 512 || /[\r\n]/.test(apiKey))) {
+      throw new Error("Enter a valid API key");
+    }
+    const headers = parseHeaders(input?.headers);
+    const models = normalizeModels(input?.models);
+    const authStyle = input?.authStyle === "x-api-key" || input?.authStyle === "api-key"
+      ? input.authStyle
+      : (type === "anthropic" ? "x-api-key" : type === "azure-openai" || type === "foundry" ? "api-key" : "bearer");
+    if (preset.azure && models.length === 0 && azureDeployment) models.push(azureDeployment);
+    return {
+      id: input?.id || randomUUID(),
+      type, name, baseUrl, wireApi, authMode, authStyle,
+      models,
+      ...(azureDeployment ? { azureDeployment } : {}),
+      ...(azureApiVersion ? { azureApiVersion } : {}),
+      ...(apiKey ? { apiKey } : {}),
+      headers,
+      createdAt: input?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  #encrypt(connection) {
+    const { apiKey, headers, ...rest } = connection;
+    const keyEnc = apiKey ? this.safeStorage.encryptString(apiKey).toString("base64") : undefined;
+    const headersEnc = Object.keys(headers).length > 0
+      ? this.safeStorage.encryptString(JSON.stringify(headers)).toString("base64") : undefined;
+    return {
+      ...rest,
+      ...(keyEnc ? { keyEnc } : {}),
+      ...(headersEnc ? { headersEnc } : {}),
+    };
   }
 
   async add(input) {
-    if (!this.available()) throw new Error("Secure key storage is unavailable on this device");
-    const provider = input?.provider;
-    const preset = PROVIDERS[provider];
-    if (!preset) throw new Error("Unsupported AI provider");
-    const style = typeof input?.style === "string" && input.style ? input.style : preset.styles[0];
-    if (!preset.styles.includes(style)) throw new Error("Unsupported API style for this provider");
-    const authStyle = typeof input?.authStyle === "string" && AUTH_STYLES.includes(input.authStyle)
-      ? input.authStyle
-      : (style === "anthropic" ? "x-api-key" : "bearer");
-    const model = typeof input?.model === "string" ? input.model.trim() : "";
-    const label = typeof input?.label === "string" && input.label.trim()
-      ? input.label.trim().slice(0, 60)
-      : preset.label;
-    const apiKey = typeof input?.apiKey === "string" ? input.apiKey.trim() : "";
-    if (!MODEL_PATTERN.test(model)) throw new Error("Enter a valid model name");
-    if (apiKey.length < 8 || apiKey.length > 512 || /[\r\n]/.test(apiKey)) {
-      throw new Error("Enter a valid API key");
-    }
-    let baseUrl;
-    if (provider === "custom") {
-      baseUrl = await assertSafeBaseUrl(input?.baseUrl, this.lookup);
-    }
-    const entries = this.#load();
-    if (entries.length >= 8) throw new Error("Remove an AI key before adding another");
-    const entry = {
-      id: randomUUID(),
-      provider,
-      style,
-      authStyle,
-      label,
-      model,
-      ...(baseUrl ? { baseUrl } : {}),
-      key: this.safeStorage.encryptString(apiKey).toString("base64"),
-      createdAt: new Date().toISOString(),
+    if (!this.available()) throw new Error("Secure credential storage is unavailable on this device");
+    const draft = await this.build(input, { requireKey: true });
+    const connections = this.#load();
+    if (connections.length >= 20) throw new Error("Remove a provider before adding another");
+    const stored = this.#encrypt(draft);
+    connections.push(stored);
+    this.#save(connections);
+    return { connection: publicConnection(stored), draft };
+  }
+
+  async update(id, input) {
+    const connections = this.#load();
+    const index = connections.findIndex((item) => item.id === id);
+    if (index < 0) throw new Error("Provider not found");
+    const existing = connections[index];
+    const draft = await this.build({
+      type: existing.type,
+      name: existing.name,
+      baseUrl: existing.baseUrl,
+      wireApi: existing.wireApi,
+      authMode: existing.authMode,
+      models: existing.models,
+      ...(existing.azureDeployment ? { azureDeployment: existing.azureDeployment } : {}),
+      ...(existing.azureApiVersion ? { azureApiVersion: existing.azureApiVersion } : {}),
+      ...input,
+      id: existing.id,
+      createdAt: existing.createdAt,
+      apiKey: "",
+    }, { requireKey: false });
+    const replacementKey = typeof input?.apiKey === "string" ? input.apiKey.trim() : "";
+    const keyEnc = replacementKey
+      ? this.safeStorage.encryptString(replacementKey).toString("base64")
+      : (draft.authMode === "none" ? undefined : existing.keyEnc);
+    const headersEnc = input?.headers !== undefined
+      ? this.safeStorage.encryptString(JSON.stringify(draft.headers)).toString("base64")
+      : existing.headersEnc;
+    const { apiKey: _apiKey, headers: _headers, ...rest } = draft;
+    const stored = { ...rest, ...(keyEnc ? { keyEnc } : {}), ...(headersEnc ? { headersEnc } : {}) };
+    connections[index] = stored;
+    this.#save(connections);
+    return {
+      connection: publicConnection(stored),
+      draft: { ...draft, apiKey: replacementKey },
     };
-    entries.push(entry);
-    this.#save(entries);
-    return publicEntry(entry);
   }
 
   remove(id) {
-    if (typeof id !== "string") return false;
-    const entries = this.#load();
-    const next = entries.filter((entry) => entry.id !== id);
-    if (next.length === entries.length) return false;
+    const connections = this.#load();
+    const next = connections.filter((item) => item.id !== id);
+    if (next.length === connections.length) return false;
     this.#save(next);
     return true;
   }
 
-  /** Main-process only: decrypts one key for an outbound provider request. */
-  secret(id) {
-    const entry = this.#load().find((candidate) => candidate.id === id);
-    if (!entry) return null;
+  setModels(id, models) {
+    const connections = this.#load();
+    const index = connections.findIndex((item) => item.id === id);
+    if (index < 0) return null;
+    connections[index] = {
+      ...connections[index],
+      models: normalizeModels(models),
+      updatedAt: new Date().toISOString(),
+    };
+    this.#save(connections);
+    return publicConnection(connections[index]);
+  }
+
+  /** Main-process only. */
+  credentials(id) {
+    const connection = this.get(id);
+    if (!connection) return null;
     try {
       return {
-        id: entry.id,
-        provider: entry.provider,
-        style: entry.style || PROVIDERS[entry.provider].styles[0],
-        authStyle: entry.authStyle,
-        model: entry.model,
-        baseUrl: entry.baseUrl,
-        apiKey: this.safeStorage.decryptString(Buffer.from(entry.key, "base64")),
+        connection,
+        apiKey: connection.keyEnc
+          ? this.safeStorage.decryptString(Buffer.from(connection.keyEnc, "base64")) : "",
+        headers: connection.headersEnc
+          ? JSON.parse(this.safeStorage.decryptString(Buffer.from(connection.headersEnc, "base64")))
+          : {},
       };
     } catch {
-      throw new Error("The stored AI key could not be unlocked");
+      throw new Error("The stored credentials could not be unlocked");
     }
   }
+}
+
+function isAzure(connection) {
+  return connection.type === "azure-openai";
+}
+
+function endpointFor(connection, kind, model) {
+  const base = connection.baseUrl.replace(/\/+$/, "");
+  if (isAzure(connection)) {
+    const apiVersion = encodeURIComponent(connection.azureApiVersion || AZURE_API_VERSION);
+    const deployment = encodeURIComponent(connection.azureDeployment || model || "");
+    if (kind === "models") return `${base}/openai/models?api-version=${apiVersion}`;
+    const suffix = kind === "responses" ? "responses" : "chat/completions";
+    return `${base}/openai/deployments/${deployment}/${suffix}?api-version=${apiVersion}`;
+  }
+  if (connection.wireApi === "anthropic" || connection.type === "anthropic") {
+    const root = /\/v1$/.test(base) ? base : `${base}/v1`;
+    return `${root}/${kind === "models" ? "models" : "messages"}`;
+  }
+  if (kind === "models") return `${base}/models`;
+  return `${base}/${kind === "responses" ? "responses" : "chat/completions"}`;
+}
+
+function authHeaders(connection, credentials, extra = {}) {
+  const headers = { ...credentials.headers, ...extra };
+  const hasAuth = Object.keys(headers).some((key) => key.toLowerCase() === "authorization");
+  const hasApiKey = Object.keys(headers).some((key) => key.toLowerCase() === "api-key");
+  if (connection.authMode === "azure-cli") return { ...headers, "Content-Type": "application/json" };
+  if (connection.authMode !== "api-key" || !credentials.apiKey) return { ...headers, "Content-Type": "application/json" };
+  if (connection.type === "anthropic") {
+    if (!hasApiKey) headers["x-api-key"] = credentials.apiKey;
+    if (!Object.keys(headers).some((key) => key.toLowerCase() === "anthropic-version")) {
+      headers["anthropic-version"] = "2023-06-01";
+    }
+  } else if (connection.authStyle === "x-api-key") {
+    if (!hasApiKey) headers["x-api-key"] = credentials.apiKey;
+  } else if (connection.authStyle === "api-key" || isAzure(connection) || connection.type === "foundry") {
+    if (!hasApiKey) headers["api-key"] = credentials.apiKey;
+  } else if (!hasAuth) {
+    headers.Authorization = `Bearer ${credentials.apiKey}`;
+  }
+  return { ...headers, "Content-Type": "application/json" };
+}
+
+let azureTokenCache = { token: "", expiresAt: 0 };
+async function azureCliToken() {
+  if (azureTokenCache.token && Date.now() < azureTokenCache.expiresAt - 60000) return azureTokenCache.token;
+  const command = process.platform === "win32" ? "az.cmd" : "az";
+  const result = await new Promise((resolve, reject) => {
+    execFile(command, [
+      "account", "get-access-token",
+      "--resource", "https://cognitiveservices.azure.com",
+      "--output", "json",
+    ], { timeout: 15000, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout) => {
+      if (error) reject(new Error("Azure CLI authentication is unavailable. Run `az login` first."));
+      else resolve(stdout);
+    });
+  });
+  let payload;
+  try { payload = JSON.parse(result); } catch { throw new Error("Azure CLI returned an invalid token response"); }
+  if (typeof payload?.accessToken !== "string" || !payload.accessToken) {
+    throw new Error("Azure CLI did not return an access token");
+  }
+  const expiresAt = payload.expiresOn ? Date.parse(payload.expiresOn) : Date.now() + 10 * 60000;
+  azureTokenCache = { token: payload.accessToken, expiresAt: Number.isFinite(expiresAt) ? expiresAt : Date.now() + 10 * 60000 };
+  return azureTokenCache.token;
+}
+
+async function requestHeaders(connection, credentials) {
+  if (connection.authMode === "azure-cli") {
+    return authHeaders(connection, credentials, { Authorization: `Bearer ${await azureCliToken()}` });
+  }
+  return authHeaders(connection, credentials);
+}
+
+/** Default transport: https with a pinned DNS lookup for remote hosts (rebinding
+ * defence), no redirect following, a hard timeout and streaming response. */
+async function defaultTransport(target, { method = "GET", headers = {}, body, signal, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+  const url = new URL(target);
+  let pinned = null;
+  if (url.protocol === "https:") {
+    const host = url.hostname;
+    if (!isLoopbackHost(host)) {
+      if (!net.isIP(host)) {
+        let records;
+        try { records = await dns.lookup(host, { all: true, verbatim: true }); }
+        catch { throw new Error("AI endpoint host could not be resolved"); }
+        const resolved = normalizeLookupRecords(records);
+        if (resolved.some((record) => isPrivateAddress(record.address))) {
+          throw new Error("AI endpoint must be a public host");
+        }
+        pinned = resolved[0];
+      } else if (isPrivateAddress(host)) {
+        throw new Error("AI endpoint must be a public host");
+      }
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const options = { method, headers, timeout: timeoutMs, agent: false };
+    if (pinned) options.lookup = createPinnedLookup(pinned);
+    const request = (url.protocol === "https:" ? https : http).request(url, options, (response) => {
+      resolve({ status: response.statusCode || 0, headers: response.headers || {}, stream: response });
+    });
+    request.on("timeout", () => request.destroy(new Error("The provider request timed out")));
+    request.on("error", reject);
+    if (signal) {
+      if (signal.aborted) request.destroy(new Error("The request was aborted"));
+      else signal.addEventListener("abort", () => request.destroy(new Error("The request was aborted")), { once: true });
+    }
+    if (body) request.write(body);
+    request.end();
+  });
+}
+
+async function readCapped(stream, maxBytes = MAX_RESPONSE_BYTES) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of stream) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      stream.destroy?.();
+      throw new Error("The provider response was too large");
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function* sseData(stream) {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of stream) {
+    buffer += decoder.decode(chunk, { stream: true });
+    if (buffer.length > MAX_SSE_BUFFER) throw new Error("The provider stream buffer is too large");
+    let index;
+    while ((index = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, index).replace(/\r$/, "");
+      buffer = buffer.slice(index + 1);
+      if (line.length > MAX_SSE_EVENT) throw new Error("The provider event is too large");
+      if (line.startsWith("data:")) yield line.slice(5).trim();
+    }
+  }
+  if (buffer.length > MAX_SSE_EVENT) throw new Error("The provider event is too large");
+  if (buffer.startsWith("data:")) yield buffer.slice(5).trim();
+}
+
+function statusError(status) {
+  if (status === 401 || status === 403) return new Error("The provider rejected this API key");
+  if (status === 429) return new Error("The provider rate-limited this request");
+  if (status === 404) return new Error("AI endpoint not found — check the base URL");
+  return new Error(`Provider error (${status})`);
+}
+
+function normalizeMessages(messages) {
+  if (!Array.isArray(messages) || messages.length === 0 || messages.length > 200) {
+    throw new Error("Invalid conversation");
+  }
+  let total = 0;
+  const normalized = messages.map((message) => {
+    const role = message?.role;
+    const content = message?.content;
+    if (!["user", "assistant", "system"].includes(role) || typeof content !== "string") {
+      throw new Error("Invalid conversation");
+    }
+    const trimmed = content.trim();
+    if (!trimmed || trimmed.length > 12000) throw new Error("Invalid conversation");
+    total += trimmed.length;
+    return { role, content: trimmed };
+  });
+  if (total > 100000) throw new Error("Conversation is too long");
+  return normalized;
 }
 
 function mergeConsecutive(messages) {
@@ -317,384 +672,266 @@ function mergeConsecutive(messages) {
   return merged;
 }
 
-const AUTH_STYLES = Object.freeze(["bearer", "x-api-key", "api-key"]);
-
-function authHeaders(style, apiKey, authStyle) {
-  const version = style === "anthropic" ? { "anthropic-version": "2023-06-01" } : {};
-  if (authStyle === "x-api-key") return { "x-api-key": apiKey, ...version };
-  if (authStyle === "api-key") return { "api-key": apiKey, ...version };
-  if (style === "anthropic") return { "x-api-key": apiKey, ...version };
-  return { Authorization: `Bearer ${apiKey}` };
+function requestBody(connection, model, messages, stream) {
+  const wire = connection.wireApi;
+  const body = buildBody(connection, wire, model, messages, stream);
+  if (connection.type === "azure-openai") delete body.model;
+  return body;
 }
 
-function buildProviderRequest(style, model, conversation, stream) {
-  if (style === "chat") {
-    return { path: "/chat/completions", body: { model, messages: conversation, stream } };
-  }
-  if (style === "responses") {
-    return { path: "/responses", body: { model, input: conversation, stream } };
-  }
-  if (style === "anthropic") {
-    const system = conversation
-      .filter((message) => message.role === "system")
-      .map((message) => message.content)
-      .join("\n\n");
-    const messages = mergeConsecutive(
-      conversation.filter((message) => message.role !== "system")
-    );
+function buildBody(connection, wire, model, messages, stream) {
+  if (wire === "anthropic") {
+    const system = messages.filter((message) => message.role === "system")
+      .map((message) => message.content).join("\n\n");
     return {
-      path: "/messages",
-      body: { model, max_tokens: 4096, stream, ...(system ? { system } : {}), messages },
+      model: model || connection.models[0],
+      max_tokens: 4096,
+      stream,
+      ...(system ? { system } : {}),
+      messages: mergeConsecutive(messages.filter((message) => message.role !== "system")),
     };
   }
-  throw new Error("Unsupported AI API style");
+  if (wire === "responses") {
+    return { model: model || connection.models[0], input: messages, stream };
+  }
+  return { model: model || connection.models[0], messages, stream };
 }
 
-function extractContent(style, payload) {
-  if (style === "chat") {
+function extractText(wire, payload) {
+  if (wire === "chat") {
     const raw = payload?.choices?.[0]?.message?.content;
-    return typeof raw === "string"
-      ? raw
+    return typeof raw === "string" ? raw
       : Array.isArray(raw) ? raw.map((part) => part?.text || "").join("") : "";
   }
-  if (style === "responses") {
+  if (wire === "responses") {
     if (typeof payload?.output_text === "string") return payload.output_text;
     if (!Array.isArray(payload?.output)) return "";
     return payload.output
       .filter((item) => item?.type === "message" && Array.isArray(item.content))
       .flatMap((item) => item.content)
       .filter((part) => part?.type === "output_text" && typeof part.text === "string")
-      .map((part) => part.text)
-      .join("");
+      .map((part) => part.text).join("");
   }
-  if (style === "anthropic") {
+  if (wire === "anthropic") {
     if (!Array.isArray(payload?.content)) return "";
-    return payload.content
-      .filter((block) => block?.type === "text" && typeof block.text === "string")
-      .map((block) => block.text)
-      .join("");
+    return payload.content.filter((block) => block?.type === "text" && typeof block.text === "string")
+      .map((block) => block.text).join("");
   }
   return "";
 }
 
-function statusError(status) {
-  if (status === 401 || status === 403) return new Error("The provider rejected this API key");
-  if (status === 429) return new Error("The provider rate-limited this request");
-  return new Error(`Provider error (${status})`);
-}
-
-async function resolveBaseUrl(secret, options = {}) {
-  const preset = PROVIDERS[secret?.provider];
-  if (!preset) throw new Error("Unsupported AI provider");
-  if (preset.baseUrl) return preset.baseUrl;
-  return assertSafeBaseUrl(secret.baseUrl, options.lookupImpl || dns.lookup);
-}
-
-async function fetchWithRetry(fetchImpl, url, init, attempts = 3) {
-  let response;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    response = await fetchImpl(url, init);
-    if (![429, 500, 502, 503, 504].includes(response.status) || attempt === attempts - 1) {
-      return response;
-    }
-    let wait = 400 * 2 ** attempt + Math.random() * 200;
-    const header = Number(response.headers?.get?.("retry-after"));
-    if (Number.isFinite(header) && header > 0) wait = Math.min(4000, header * 1000);
-    try { await response.body?.cancel?.(); } catch { /* ignore */ }
-    await new Promise((resolve) => setTimeout(resolve, wait));
-  }
-  return response;
-}
-
-async function* sseData(response) {
-  if (!response.body || typeof response.body.getReader !== "function") {
-    const text = await response.text();
-    for (const line of String(text).split("\n")) {
-      const trimmed = line.replace(/\r$/, "");
-      if (trimmed.startsWith("data:")) yield trimmed.slice(5).trim();
-    }
-    return;
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let index;
-    while ((index = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, index).replace(/\r$/, "");
-      buffer = buffer.slice(index + 1);
-      if (line.startsWith("data:")) yield line.slice(5).trim();
-    }
-  }
-  const tail = buffer.trim();
-  if (tail.startsWith("data:")) yield tail.slice(5).trim();
-}
-
-function deltaFromEvent(style, data) {
+function deltaFromEvent(wire, data) {
   if (!data || data === "[DONE]") return "";
   let payload;
   try { payload = JSON.parse(data); } catch { return ""; }
-  if (style === "chat") {
+  if (wire === "chat") {
     const delta = payload?.choices?.[0]?.delta;
     if (typeof delta?.content === "string") return delta.content;
-    if (Array.isArray(delta?.content)) {
-      return delta.content.map((part) => part?.text || "").join("");
-    }
+    if (Array.isArray(delta?.content)) return delta.content.map((part) => part?.text || "").join("");
     return "";
   }
-  if (style === "responses") {
-    if (payload?.type === "response.output_text.delta" && typeof payload.delta === "string") {
-      return payload.delta;
-    }
-    if (typeof payload?.delta === "string" && String(payload?.type).includes("output_text")) {
-      return payload.delta;
-    }
+  if (wire === "responses") {
+    if (payload?.type === "response.output_text.delta" && typeof payload.delta === "string") return payload.delta;
     return "";
   }
-  if (style === "anthropic") {
-    if (payload?.type === "content_block_delta" &&
-        payload?.delta?.type === "text_delta" &&
-        typeof payload.delta.text === "string") {
-      return payload.delta.text;
-    }
-    return "";
+  if (wire === "anthropic") {
+    if (payload?.type === "content_block_delta" && payload?.delta?.type === "text_delta" &&
+        typeof payload.delta.text === "string") return payload.delta.text;
   }
   return "";
 }
 
-async function requestCommon(secret, messages, stream, options = {}) {
-  const preset = PROVIDERS[secret?.provider];
-  if (!preset) throw new Error("Unsupported AI provider");
-  const style = secret.style || preset.styles[0];
-  if (!preset.styles.includes(style)) throw new Error("Unsupported AI API style");
-  if (!MODEL_PATTERN.test(secret.model || "")) throw new Error("Enter a valid model name");
-  const conversation = normalizeMessages(messages);
-  const fetchImpl = options.fetchImpl || globalThis.fetch;
-  if (typeof fetchImpl !== "function") throw new Error("Network unavailable");
-  const baseUrl = await resolveBaseUrl(secret, options);
-  const request = buildProviderRequest(style, secret.model, conversation, stream);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs || REQUEST_TIMEOUT_MS);
-  return { preset, style, conversation, fetchImpl, baseUrl, request, controller, timer };
+async function readModelsPayload(payload) {
+  const list = Array.isArray(payload) ? payload
+    : Array.isArray(payload?.data) ? payload.data
+    : Array.isArray(payload?.models) ? payload.models : [];
+  return normalizeModels(list.map((item) => typeof item === "string" ? item
+    : typeof item?.id === "string" ? item.id
+    : typeof item?.name === "string" ? item.name : ""));
 }
 
-async function chatWithProvider(secret, messages, options = {}) {
-  const common = await requestCommon(secret, messages, false, options);
+async function testConnection(connection, credentials, options = {}) {
+  const transport = options.transport || defaultTransport;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs || 20000);
   try {
-    const response = await fetchWithRetry(common.fetchImpl, `${common.baseUrl}${common.request.path}`, {
-      method: "POST",
-      redirect: "manual",
-      headers: { "Content-Type": "application/json", ...authHeaders(common.style, secret.apiKey, secret.authStyle) },
-      body: JSON.stringify(common.request.body),
-      signal: common.controller.signal,
+    const response = await transport(endpointFor(connection, "models"), {
+      method: "GET",
+      headers: await requestHeaders(connection, credentials),
+      signal: controller.signal,
+      timeoutMs: options.timeoutMs || 20000,
     });
     if (response.status >= 300 && response.status < 400) {
-      throw new Error("AI endpoint redirects are not allowed");
+      return { status: "configured", models: [], detail: "Redirects are not allowed" };
     }
-    const text = await response.text();
-    if (typeof text !== "string" || text.length > MAX_RESPONSE_BYTES) {
-      throw new Error("The provider response was too large");
+    if (response.status === 401 || response.status === 403) {
+      return { status: "auth_failed", models: [], detail: "Authentication failed" };
     }
-    if (!response.ok) throw statusError(response.status);
-    let payload;
-    try { payload = JSON.parse(text); } catch { throw new Error("The provider returned an invalid response"); }
-    const reply = extractContent(common.style, payload).trim();
-    if (!reply) throw new Error("The provider returned an empty response");
-    return reply.slice(0, MAX_RESPONSE_CHARS);
+    if (response.status >= 200 && response.status < 300) {
+      const text = await readCapped(response.stream);
+      try {
+        const models = await readModelsPayload(JSON.parse(text));
+        return { status: "connected", models };
+      } catch {
+        return { status: "connected", models: [], detail: "Model list could not be parsed" };
+      }
+    }
+    if (response.status >= 500) {
+      return { status: "unreachable", models: [], detail: `Provider error (${response.status})` };
+    }
+    if (response.status === 404 || response.status === 405) {
+      // Auth may still be valid; probe a one-token completion when a model is known.
+      const model = connection.azureDeployment || connection.models[0];
+      if (!model) return { status: "models_failed", models: [], detail: "Model listing unavailable" };
+      return probeConnection(connection, credentials, model, options);
+    }
+    return { status: "models_failed", models: [], detail: `Provider error (${response.status})` };
   } catch (error) {
-    if (error?.name === "AbortError") throw new Error("The provider request timed out");
-    throw error;
+    return { status: "unreachable", models: [], detail: error?.message || "Unreachable" };
   } finally {
-    clearTimeout(common.timer);
+    clearTimeout(timer);
   }
 }
 
-/** Stream a completion, calling onDelta(text) as tokens arrive. Returns the
- * final text. Some gateways ignore stream=true and return JSON; that is handled. */
-async function streamChatWithProvider(secret, messages, options = {}) {
-  const onDelta = typeof options.onDelta === "function" ? options.onDelta : () => {};
-  const common = await requestCommon(secret, messages, true, options);
+async function probeConnection(connection, credentials, model, options = {}) {
+  const transport = options.transport || defaultTransport;
+  const body = requestBody(connection, model, [{ role: "user", content: "ping" }], false);
+  if (connection.wireApi === "chat") body.max_tokens = 1;
+  if (connection.wireApi === "responses") body.max_output_tokens = 1;
+  if (connection.wireApi === "anthropic") body.max_tokens = 1;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs || 20000);
   try {
-    const response = await fetchWithRetry(common.fetchImpl, `${common.baseUrl}${common.request.path}`, {
+    const response = await transport(endpointFor(connection, connection.wireApi === "responses" ? "responses" : "chat", model), {
       method: "POST",
-      redirect: "manual",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-        ...authHeaders(common.style, secret.apiKey, secret.authStyle),
-      },
-      body: JSON.stringify(common.request.body),
-      signal: common.controller.signal,
+      headers: await requestHeaders(connection, credentials),
+      body: JSON.stringify(body),
+      signal: controller.signal,
+      timeoutMs: options.timeoutMs || 20000,
+    });
+    if (response.status === 401 || response.status === 403) {
+      return { status: "auth_failed", models: [], detail: "Authentication failed" };
+    }
+    if (!response.status) return { status: "unreachable", models: [], detail: "Unreachable" };
+    return { status: "configured", models: [], detail: "Authentication accepted; model listing unavailable" };
+  } catch (error) {
+    return { status: "unreachable", models: [], detail: error?.message || "Unreachable" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function discoverModels(connection, credentials, options = {}) {
+  const transport = options.transport || defaultTransport;
+  const response = await transport(endpointFor(connection, "models"), {
+    method: "GET",
+    headers: await requestHeaders(connection, credentials),
+    timeoutMs: options.timeoutMs || 20000,
+  });
+  if (response.status === 401 || response.status === 403) throw new Error("The provider rejected this API key");
+  if (response.status >= 300 && response.status < 400) throw new Error("AI endpoint redirects are not allowed");
+  if (!response.status || response.status >= 500) throw new Error("The provider is unreachable");
+  if (response.status !== 200) throw new Error(`Model discovery failed (${response.status})`);
+  const text = await readCapped(response.stream);
+  let payload;
+  try { payload = JSON.parse(text); } catch { throw new Error("The provider returned an invalid model list"); }
+  return readModelsPayload(payload);
+}
+
+async function chatOnce(connection, credentials, model, messages, options = {}) {
+  const transport = options.transport || defaultTransport;
+  const wire = connection.wireApi;
+  const conversation = normalizeMessages(messages);
+  const body = JSON.stringify(requestBody(connection, model, conversation, false));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs || REQUEST_TIMEOUT_MS);
+  if (options.signal) options.signal.addEventListener("abort", () => controller.abort(), { once: true });
+  try {
+    const response = await transport(endpointFor(connection, wire === "responses" ? "responses" : "chat", model), {
+      method: "POST",
+      headers: await requestHeaders(connection, credentials),
+      body,
+      signal: controller.signal,
+      timeoutMs: options.timeoutMs || REQUEST_TIMEOUT_MS,
+    });
+    if (response.status >= 300 && response.status < 400) throw new Error("AI endpoint redirects are not allowed");
+    if (!response.status) throw new Error("The provider is unreachable");
+    if (response.status !== 200) throw statusError(response.status);
+    const text = await readCapped(response.stream);
+    let payload;
+    try { payload = JSON.parse(text); } catch { throw new Error("The provider returned an invalid response"); }
+    const reply = extractText(wire, payload).trim();
+    if (!reply) throw new Error("The provider returned an empty response");
+    return reply.slice(0, MAX_RESPONSE_CHARS);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function streamChat(connection, credentials, model, messages, options = {}) {
+  const transport = options.transport || defaultTransport;
+  const onDelta = typeof options.onDelta === "function" ? options.onDelta : () => {};
+  const wire = connection.wireApi;
+  const conversation = normalizeMessages(messages);
+  const body = JSON.stringify(requestBody(connection, model, conversation, true));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs || REQUEST_TIMEOUT_MS);
+  if (options.signal) options.signal.addEventListener("abort", () => controller.abort(), { once: true });
+  try {
+    const response = await transport(endpointFor(connection, wire === "responses" ? "responses" : "chat", model), {
+      method: "POST",
+      headers: { ...(await requestHeaders(connection, credentials)), Accept: "text/event-stream" },
+      body,
+      signal: controller.signal,
+      timeoutMs: options.timeoutMs || REQUEST_TIMEOUT_MS,
     });
     if (response.status >= 300 && response.status < 400) {
+      response.stream?.destroy?.();
       throw new Error("AI endpoint redirects are not allowed");
     }
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      if (typeof text === "string" && text.length > MAX_RESPONSE_BYTES) {
-        throw new Error("The provider response was too large");
-      }
+    if (response.status !== 200) {
+      response.stream?.destroy?.();
       throw statusError(response.status);
     }
-    const contentType = String(response.headers?.get?.("content-type") || "");
+    const contentType = String(response.headers?.["content-type"] || "");
     if (contentType.includes("application/json")) {
-      const text = await response.text();
-      if (text.length > MAX_RESPONSE_BYTES) throw new Error("The provider response was too large");
+      const text = await readCapped(response.stream);
       let payload;
       try { payload = JSON.parse(text); } catch { throw new Error("The provider returned an invalid response"); }
-      const reply = extractContent(common.style, payload).trim();
+      const reply = extractText(wire, payload).trim();
       if (!reply) throw new Error("The provider returned an empty response");
       onDelta(reply);
       return reply.slice(0, MAX_RESPONSE_CHARS);
     }
     let full = "";
-    for await (const data of sseData(response)) {
-      const delta = deltaFromEvent(common.style, data);
+    for await (const data of sseData(response.stream)) {
+      const delta = deltaFromEvent(wire, data);
       if (!delta) continue;
       full += delta;
-      if (full.length > MAX_RESPONSE_CHARS) {
-        full = full.slice(0, MAX_RESPONSE_CHARS);
-        break;
-      }
+      if (full.length > MAX_RESPONSE_CHARS) { full = full.slice(0, MAX_RESPONSE_CHARS); break; }
       onDelta(delta);
     }
     const reply = full.trim();
     if (!reply) throw new Error("The provider returned an empty response");
     return reply;
-  } catch (error) {
-    if (error?.name === "AbortError") throw new Error("The provider request timed out");
-    throw error;
-  } finally {
-    clearTimeout(common.timer);
-  }
-}
-
-/** One-token completion used only when /models is unavailable or restricted. */
-async function probeCompletion(secret, options = {}) {
-  const baseUrl = await resolveBaseUrl(secret, options);
-  const preset = PROVIDERS[secret.provider];
-  const style = secret.style || preset.styles[0];
-  if (!preset.styles.includes(style)) throw new Error("Unsupported AI API style");
-  const request = buildProviderRequest(style, secret.model, [{ role: "user", content: "ping" }], false);
-  if (style === "chat") request.body.max_tokens = 1;
-  if (style === "responses") request.body.max_output_tokens = 1;
-  if (style === "anthropic") request.body.max_tokens = 1;
-  const fetchImpl = options.fetchImpl || globalThis.fetch;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs || 15000);
-  try {
-    const response = await fetchImpl(`${baseUrl}${request.path}`, {
-      method: "POST",
-      redirect: "manual",
-      headers: { "Content-Type": "application/json", ...authHeaders(style, secret.apiKey, secret.authStyle) },
-      body: JSON.stringify(request.body),
-      signal: controller.signal,
-    });
-    if (response.status >= 300 && response.status < 400) {
-      throw new Error("AI endpoint redirects are not allowed");
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw new Error("The provider rejected this API key");
-    }
-    if (response.status === 404 || response.status === 405) {
-      throw new Error("AI endpoint not found — check the base URL");
-    }
-    if (response.status >= 500) throw statusError(response.status);
-    // 2xx/400/422/429: the endpoint authenticated the key (model or quota may
-    // still be wrong), so save it as unverified rather than blocking.
-    return { verified: false, models: [], probed: true };
-  } catch (error) {
-    if (error?.name === "AbortError") throw new Error("The provider request timed out");
-    throw error;
   } finally {
     clearTimeout(timer);
   }
-}
-
-/** Validate a draft key by reading the provider's model list. Unsigned gateways
- * without /models are accepted as unverified, never silently trusted. */
-async function validateKey(secret, options = {}) {
-  const baseUrl = await resolveBaseUrl(secret, options);
-  const style = secret.style || PROVIDERS[secret.provider]?.styles[0] || "chat";
-  const fetchImpl = options.fetchImpl || globalThis.fetch;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs || 15000);
-  try {
-    const response = await fetchWithRetry(fetchImpl, `${baseUrl}/models`, {
-      method: "GET",
-      redirect: "manual",
-      headers: { Accept: "application/json", ...authHeaders(style, secret.apiKey, secret.authStyle) },
-      signal: controller.signal,
-    }, 2);
-    if (response.status >= 300 && response.status < 400) {
-      throw new Error("AI endpoint redirects are not allowed");
-    }
-    if (response.status === 401 || response.status === 403 ||
-        response.status === 404 || response.status === 405) {
-      // Some gateways restrict /models. Probe a one-token completion before
-      // declaring the key invalid.
-      return probeCompletion(secret, options);
-    }
-    if (!response.ok) throw statusError(response.status);
-    const text = await response.text();
-    if (text.length > MAX_RESPONSE_BYTES) throw new Error("The provider response was too large");
-    let payload;
-    try { payload = JSON.parse(text); } catch { throw new Error("The provider returned an invalid response"); }
-    const list = Array.isArray(payload) ? payload
-      : Array.isArray(payload?.data) ? payload.data
-      : Array.isArray(payload?.models) ? payload.models : [];
-    const models = [...new Set(list
-      .map((item) => typeof item === "string" ? item
-        : typeof item?.id === "string" ? item.id
-        : typeof item?.name === "string" ? item.name : "")
-      .filter((id) => MODEL_PATTERN.test(id)))]
-      .slice(0, 500);
-    return { verified: true, models };
-  } catch (error) {
-    if (error?.name === "AbortError") throw new Error("The provider request timed out");
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function draftSecret(input, options = {}) {
-  const preset = PROVIDERS[input?.provider];
-  if (!preset) throw new Error("Unsupported AI provider");
-  const style = typeof input?.style === "string" && input.style ? input.style : preset.styles[0];
-  if (!preset.styles.includes(style)) throw new Error("Unsupported AI API style for this provider");
-  const model = typeof input?.model === "string" ? input.model.trim() : "";
-  const apiKey = typeof input?.apiKey === "string" ? input.apiKey.trim() : "";
-  if (!MODEL_PATTERN.test(model)) throw new Error("Enter a valid model name");
-  if (apiKey.length < 8 || apiKey.length > 512 || /[\r\n]/.test(apiKey)) {
-    throw new Error("Enter a valid API key");
-  }
-  const baseUrl = input?.provider === "custom"
-    ? await assertSafeBaseUrl(input?.baseUrl, options.lookupImpl || dns.lookup)
-    : undefined;
-  const authStyle = typeof input?.authStyle === "string" && AUTH_STYLES.includes(input.authStyle)
-    ? input.authStyle
-    : (style === "anthropic" ? "x-api-key" : "bearer");
-  return { provider: input.provider, style, authStyle, model, apiKey, ...(baseUrl ? { baseUrl } : {}) };
 }
 
 module.exports = {
-  PROVIDERS,
-  STYLE_LABELS,
-  AUTH_STYLES,
-  AiKeyStore,
-  assertSafeBaseUrl,
-  chatWithProvider,
-  draftSecret,
+  PROVIDER_TYPES,
+  AiConnectionStore,
+  assertProviderUrl,
+  assertSafeBaseUrl: assertProviderUrl,
+  chatOnce,
+  createPinnedLookup,
+  discoverModels,
   isPrivateAddress,
+  normalizeLookupRecords,
   normalizeMessages,
-  providerList,
-  streamChatWithProvider,
-  validateKey,
-  MAX_MESSAGES,
-  MAX_MESSAGE_CHARS,
-  MAX_TOTAL_CHARS,
+  parseHeaders,
+  providerCatalog,
+  streamChat,
+  testConnection,
 };

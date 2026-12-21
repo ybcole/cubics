@@ -164,35 +164,45 @@ const bridge = Object.freeze({
     return ipcRenderer.invoke("cubics:suggest", query);
   },
   ai: {
-    providers() {
-      return ipcRenderer.invoke("cubics:ai-providers");
-    },
-    list() {
-      return ipcRenderer.invoke("cubics:ai-list");
-    },
+    providers() { return ipcRenderer.invoke("cubics:ai-providers"); },
+    list() { return ipcRenderer.invoke("cubics:ai-list"); },
     add(payload) {
-      if (!payload || typeof payload !== "object") {
-        return Promise.reject(new TypeError("Invalid AI key"));
-      }
+      if (!payload || typeof payload !== "object") return Promise.reject(new TypeError("Invalid AI provider"));
       return ipcRenderer.invoke("cubics:ai-add", payload);
+    },
+    update(id, payload) {
+      if (typeof id !== "string" || !payload || typeof payload !== "object") {
+        return Promise.reject(new TypeError("Invalid AI provider"));
+      }
+      return ipcRenderer.invoke("cubics:ai-update", id, payload);
     },
     remove(id) {
       if (typeof id !== "string" || !id || id.length > 128) {
-        return Promise.reject(new TypeError("Invalid AI key"));
+        return Promise.reject(new TypeError("Invalid AI provider"));
       }
       return ipcRenderer.invoke("cubics:ai-remove", id);
     },
-    chat(payload) {
-      if (!payload || typeof payload !== "object") {
-        return Promise.reject(new TypeError("Invalid AI request"));
+    test(id) {
+      if (typeof id !== "string" || !id || id.length > 128) {
+        return Promise.reject(new TypeError("Invalid AI provider"));
       }
-      return ipcRenderer.invoke("cubics:ai-chat", payload);
+      return ipcRenderer.invoke("cubics:ai-test", id);
     },
-    models(payload) {
-      if (!payload || typeof payload !== "object") {
-        return Promise.reject(new TypeError("Invalid AI model request"));
+    models(id) {
+      if (typeof id !== "string" || !id || id.length > 128) {
+        return Promise.reject(new TypeError("Invalid AI provider"));
       }
-      return ipcRenderer.invoke("cubics:ai-models", payload);
+      return ipcRenderer.invoke("cubics:ai-models", id);
+    },
+    setModels(id, models) {
+      if (typeof id !== "string" || !Array.isArray(models)) {
+        return Promise.reject(new TypeError("Invalid AI models"));
+      }
+      return ipcRenderer.invoke("cubics:ai-set-models", id, models);
+    },
+    chat(payload) {
+      if (!payload || typeof payload !== "object") return Promise.reject(new TypeError("Invalid AI request"));
+      return ipcRenderer.invoke("cubics:ai-chat", payload);
     },
     chatStream(payload, onDelta) {
       if (!payload || typeof payload !== "object" || typeof onDelta !== "function") {
@@ -201,9 +211,7 @@ const bridge = Object.freeze({
       const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       const listener = (_event, message) => {
         if (message && message.requestId === requestId && message.type === "delta" &&
-            typeof message.text === "string") {
-          onDelta(message.text);
-        }
+            typeof message.text === "string") onDelta(message.text);
       };
       ipcRenderer.on("cubics:ai-stream", listener);
       return ipcRenderer.invoke("cubics:ai-stream", { ...payload, requestId }).finally(() => {

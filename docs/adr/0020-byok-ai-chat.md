@@ -16,6 +16,9 @@ header should show the space name with a switch control rather than a generic
 
 ## Decision
 
+> Superseded in part by [ADR-0024](0024-copilot-style-provider-connections.md):
+> provider connections now own many models and use provider-specific forms.
+
 1. **Keys live in the Electron main process only.**
    - `electron/ai-byok.cjs` stores provider keys encrypted with
      `safeStorage` in `userData/ai-keys.json` (`0600` file, `0700` directory).

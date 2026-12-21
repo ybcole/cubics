@@ -21,7 +21,7 @@
 | [M02](#m02) | Cloud boundary, deployable architecture, and secret removal | 5/9 | 0/2 | Partial |
 | [M03](#m03) | Identity, roles, workspace permissions, and account management | 0/8 | 0/2 | Partial |
 | [M04](#m04) | Electron hardening, privileged IPC, and native platform boundaries | 5/8 | 0/2 | Partial |
-| [M05](#m05) | Browser profiles, privacy isolation, and ownership | 3/14 | 0/2 | Partial |
+| [M05](#m05) | Browser profiles, privacy isolation, and ownership | 3/15 | 0/2 | Partial |
 | [M06](#m06) | Main-process Browser Session Manager and lifecycle contracts | 0/8 | 0/2 | Not started |
 | [M07](#m07) | Browser surface compositor and WebContentsView migration | 0/8 | 0/2 | Not started |
 | [M08](#m08) | Tab continuity, snapshot recovery, and crash boundaries | 0/8 | 0/2 | Partial |
@@ -194,7 +194,8 @@ Only M00 has recorded milestone closeout. Counts measure checked requirements, n
 - [ ] **M05.11** Persist account-scoped AI chat text in PostgreSQL with Clerk-scoped queries, RLS defense-in-depth, a rolling 200-message window and a 100-chat cap; never store keys or provider parameters.
 - [ ] **M05.12** Provide new-chat and saved-chat history controls, automatic naming, and account-scoped deletion; keep space chat separate and AI text out of the realtime service.
 - [ ] **M05.13** Support OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and SSRF-guarded custom HTTPS endpoints in BYOK settings; keep keys main-only and never log them.
-- [ ] **M05.14** Validate BYOK keys on save, fetch provider model lists, stream replies for every supported style and retry 429/5xx with bounded backoff. (Mock-auth two-process device restart and cross-account cookie denial added; real Clerk, multiple workspaces, and shared-control integration still pending.)
+- [ ] **M05.14** Validate BYOK keys on save, fetch provider model lists, stream replies for every supported style and retry 429/5xx with bounded backoff.
+- [ ] **M05.15** Model providers as Copilot-style connections: provider-specific forms for custom/OpenAI/Anthropic/Azure/Foundry/Ollama, explicit loopback policy, Azure CLI auth, encrypted keys/headers, connection statuses and model discovery. (Mock-auth two-process device restart and cross-account cookie denial added; real Clerk, multiple workspaces, and shared-control integration still pending.)
 
 **Exit verification:**
 

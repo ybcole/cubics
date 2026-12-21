@@ -456,12 +456,12 @@
     {
       "event": "cubics:ai-list",
       "permission": "Top-level trusted app renderer only",
-      "current": "Public metadata (provider/model/label) for stored BYOK entries; keys never returned"
+      "current": "Lists configured provider connections and public metadata (type/name/base URL/wire/auth/models flags); keys never returned"
     },
     {
       "event": "cubics:ai-add",
       "permission": "Top-level trusted app renderer only; OS safeStorage required",
-      "current": "Validates the draft key via model listing and a one-token probe fallback before OS-encrypting it; supports custom auth headers and an explicit skip-validation opt-in; returns entry plus model suggestions"
+      "current": "Validates a provider-specific connection and credentials (list/probe), OS-encrypts key and custom headers, stores non-secret config; rejects auth failure/unreachable"
     },
     {
       "event": "cubics:ai-remove",
@@ -471,17 +471,32 @@
     {
       "event": "cubics:ai-chat",
       "permission": "Top-level trusted app renderer only; key decrypted in main for the outbound call",
-      "current": "Direct main-process HTTPS request to an allowlisted OpenAI-compatible provider; bounded messages/response, retries 429/5xx, 45s timeout; returns text only, never the key"
+      "current": "Direct main-process HTTPS request for a connection/model; bounded body/response, no generation retries, 60s timeout; text only, never credentials"
     },
     {
       "event": "cubics:ai-models",
       "permission": "Top-level trusted app renderer only; stored key or draft key used in main",
-      "current": "Reads the provider model list for the BYOK key (GET /models); 404/405 returns unverified; never returns the key"
+      "current": "Discovers models for a stored connection with its key; updates stored model ids; 401/403 rejected; never returns credentials"
     },
     {
       "event": "cubics:ai-stream",
       "permission": "Top-level trusted app renderer only; stored key decrypted in main",
-      "current": "Streams SSE deltas for chat/responses/anthropic over an IPC request id; gateway JSON fallback; bounded output, retries 429/5xx, no key exposure"
+      "current": "Streams SSE deltas for chat/responses/anthropic with capped buffers/events; abortable, no generation retries; text only"
+    },
+    {
+      "event": "cubics:ai-update",
+      "permission": "Top-level trusted app renderer only",
+      "current": "Updates a provider connection; blank key/headers keep stored ciphertext; validates before saving"
+    },
+    {
+      "event": "cubics:ai-test",
+      "permission": "Top-level trusted app renderer only",
+      "current": "Runs a connection test (model list and one-token probe fallback); returns status/models, never credentials"
+    },
+    {
+      "event": "cubics:ai-set-models",
+      "permission": "Top-level trusted app renderer only",
+      "current": "Adds/replaces manual model ids for a connection; bounded and validated"
     }
   ],
   "externalServices": [
@@ -554,6 +569,14 @@
         "user-configured public HTTPS base URL"
       ],
       "purpose": "Niche OpenAI/Anthropic-compatible gateways; main-process only, HTTPS-only, private/loopback/metadata/DNS-rebind checks and redirects refused"
+    },
+    {
+      "service": "Local AI runtimes",
+      "hosts": [
+        "http://localhost:5273/v1",
+        "http://localhost:11434/v1"
+      ],
+      "purpose": "Foundry Local and Ollama: explicit loopback-only policy; no API key, OpenAI-compatible"
     }
   ],
   "dataClasses": [

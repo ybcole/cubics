@@ -28,5 +28,6 @@
 | [ADR-0021](0021-server-side-ai-chat-history.md) | Accepted in source 2026-12-20; migration pending review | Account-scoped AI chat text in Postgres with rolling 200-message threads, 100-chat cap; keys stay device-local | M05 |
 | [ADR-0022](0022-multi-style-byok-and-custom-endpoints.md) | Accepted in source 2026-12-20 | BYOK supports OpenAI Chat/Responses, Anthropic Messages and SSRF-guarded custom HTTPS endpoints | M05 |
 | [ADR-0023](0023-byok-validation-models-streaming.md) | Accepted in source 2026-12-20 | Validate keys on save, fetch models, stream replies for all styles, retry 429/5xx with backoff | M05 |
+| [ADR-0024](0024-copilot-style-provider-connections.md) | Accepted in source 2026-12-21 | Provider connections own many models; Copilot-style provider forms, Azure/Foundry/Ollama support, local policy and hardened transport | M05 |
 
 **Status definitions:** Proposed (not approved) / Accepted as target (design decision only) / Implemented / Verified / Superseded. Individual ADRs carry their own dates and versions. M00 scope/governance approval is recorded for 2026-11-08; later runtime/security/release sign-off remains separate. Future ADRs use the next unused number and name the superseded record rather than silently altering history.
