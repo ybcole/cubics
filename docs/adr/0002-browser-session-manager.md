@@ -31,6 +31,7 @@ Twitch navigation state survives repeated pan/zoom/sidebar/space views; native f
 
 ## M07 compositor prototype — 2026-12-27
 - Added pure [`electron/browser-surface-compositor.cjs`](../../electron/browser-surface-compositor.cjs) and tests for world→DIP/device bounds, sidebar/zoom mapping, viewport clipping, offscreen hiding, single maximized surface, deterministic z-order, overlap diagnostics and hit testing.
-- **Not wired:** Electron `WebContentsView` creation/bounds application is still behind the legacy `<webview>` adapter; parity/rollback tests remain before migration.
+- **Native spike verified 2026-12-27:** [`electron-webcontentsview-fixture.cjs`](../../scripts/security/electron-webcontentsview-fixture.cjs) creates real sandboxed `WebContentsView` children and applies compositor layouts — DIP bounds, viewport clipping, offscreen `setVisible(false)`, pan-in bounds and maximized z-order — with `M07_WEBVIEW_VIEW_PASS`.
+- **Not wired:** production still uses the legacy `<webview>` adapter; main↔renderer bounds/camera IPC, hit-test routing, input/focus parity and rollback tests remain before migration.
 
 - **M08 recovery skeleton (2026-12-27):** manager exports bounded non-secret metadata (personal URLs omitted; other URLs reduced to origin; no cookies/tokens) and restores entries as `crashed` with `app-restart` reason and a fresh generation. Main writes atomic `browser-sessions.json` under userData (0600) on debounced lifecycle updates/before quit and restores it at startup; native surfaces remain honestly unloaded until reattached.
