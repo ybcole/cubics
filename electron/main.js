@@ -49,6 +49,44 @@ const issuedGuestPartitions = new Set();
 // guest presenter until the WebContentsView migration (M07) completes.
 const browserSessions = createBrowserSessionManager();
 const guestSessionBindings = new Map();
+let sessionCheckpointTimer = null;
+
+function browserSessionCheckpointPath() {
+  return path.join(app.getPath("userData"), "browser-sessions.json");
+}
+// M08.06: local, bounded, non-secret metadata only. No cookies, storage,
+// personal URLs, query tokens or provider keys ever enter this checkpoint.
+function saveBrowserSessionCheckpoint() {
+  if (!app.isReady()) return;
+  try {
+    const file = browserSessionCheckpointPath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ schemaVersion: 1, sessions: browserSessions.exportRecovery() }), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch { /* recovery metadata is best effort and never blocks the app */ }
+}
+function scheduleBrowserSessionCheckpoint() {
+  if (!app.isReady() || sessionCheckpointTimer) return;
+  sessionCheckpointTimer = setTimeout(() => {
+    sessionCheckpointTimer = null;
+    saveBrowserSessionCheckpoint();
+  }, 250);
+  sessionCheckpointTimer.unref?.();
+}
+function restoreBrowserSessionCheckpoint() {
+  try {
+    const file = browserSessionCheckpointPath();
+    if (!fs.existsSync(file)) return;
+    const raw = fs.readFileSync(file, "utf8");
+    if (raw.length > 4_000_000) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.schemaVersion !== 1 || !Array.isArray(parsed.sessions)) return;
+    browserSessions.restoreRecovery(parsed.sessions);
+  } catch {
+    try { fs.renameSync(browserSessionCheckpointPath(), browserSessionCheckpointPath() + ".corrupt"); } catch {}
+  }
+}
 // In-memory address-bar history per guest tab. Never written to disk and
 // scoped to the owning Cubics window.
 const guestHistory = new Map();
@@ -229,6 +267,7 @@ function bindBrowserSessionGuest(guest, tabId, generation, webContentsId) {
       ...(canGoForward === undefined ? {} : { canGoForward }),
       ...patch,
     });
+    if (result.ok) scheduleBrowserSessionCheckpoint();
     return result.ok ? result.session : null;
   };
   const syncNavigation = () => { sync(); };
@@ -236,7 +275,8 @@ function bindBrowserSessionGuest(guest, tabId, generation, webContentsId) {
     const current = guestSessionBindings.get(webContentsId);
     if (!current || current.generation !== binding.generation) return;
     const active = browserSessions.markActive(tabId, current.generation);
-    if (!active.ok && active.error === "stale-generation") guestSessionBindings.delete(webContentsId);
+    if (active.ok) scheduleBrowserSessionCheckpoint();
+    else if (active.error === "stale-generation") guestSessionBindings.delete(webContentsId);
   };
   const onCrash = (_event, details) => {
     const current = guestSessionBindings.get(webContentsId);
@@ -244,7 +284,7 @@ function bindBrowserSessionGuest(guest, tabId, generation, webContentsId) {
     const crashed = browserSessions.crash(tabId, {
       generation: current.generation, reason: details?.reason || "render-process-gone",
     });
-    if (crashed.ok) current.generation = crashed.session.generation;
+    if (crashed.ok) { current.generation = crashed.session.generation; scheduleBrowserSessionCheckpoint(); }
     else if (crashed.error === "stale-generation") guestSessionBindings.delete(webContentsId);
   };
   guest.on("did-start-loading", syncNavigation);
@@ -263,6 +303,7 @@ function bindBrowserSessionGuest(guest, tabId, generation, webContentsId) {
     const session = browserSessions.get(tabId);
     if (session && session.state !== "closed" && session.state !== "crashed") {
       browserSessions.crash(tabId, { generation: current.generation, reason: "webcontents-destroyed" });
+      scheduleBrowserSessionCheckpoint();
     }
   });
   sync();
@@ -275,6 +316,7 @@ function closeAllBrowserSessions() {
     const current = browserSessions.get(session.tabId);
     if (current) browserSessions.destroy(session.tabId, current.generation);
   }
+  scheduleBrowserSessionCheckpoint();
 }
 
 // Destroy any old account's live guests before allowing a different account.
@@ -791,6 +833,7 @@ ipcMain.handle("cubics:close-browser-session", (event, tabId, expectedUserId) =>
     if (!session) return { closed: false };
     if (session.ownerId !== userId) throw new Error("Browser session belongs to another account");
     const destroyed = browserSessions.destroy(tabId, session.generation);
+    scheduleBrowserSessionCheckpoint();
     for (const [id, binding] of [...guestSessionBindings]) {
       if (binding.tabId !== tabId) continue;
       guestSessionBindings.delete(id);
@@ -1403,6 +1446,7 @@ if (!gotLock) {
     try {
       appOrigin = getAppOrigin();
       setupSession();
+      restoreBrowserSessionCheckpoint();
       // Development uses a local Next server. Distribution uses a remote
       // HTTPS site and never starts a privileged local server.
       if (isDev) {
@@ -1424,6 +1468,12 @@ if (!gotLock) {
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0 && appOrigin) createWindow(appOrigin);
     });
+  });
+
+  app.on("before-quit", () => {
+    if (sessionCheckpointTimer) clearTimeout(sessionCheckpointTimer);
+    sessionCheckpointTimer = null;
+    saveBrowserSessionCheckpoint();
   });
 
   app.on("window-all-closed", () => {

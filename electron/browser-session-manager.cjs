@@ -67,6 +67,15 @@ function cleanUrl(value) {
   }
 }
 
+function checkpointOrigin(value) {
+  if (!value) return "";
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    return parsed.origin.slice(0, MAX_URL);
+  } catch { return ""; }
+}
+
 function cleanTitle(value) {
   if (value === undefined || value === null) return "";
   if (typeof value !== "string") throw new TypeError("Session title must be a string");
@@ -355,6 +364,75 @@ function createBrowserSessionManager(options = {}) {
     return true;
   }
 
+  /** M08.06 bounded, non-secret recovery checkpoint. Personal URLs are never
+   * written; other URLs are reduced to their origin so query/fragment tokens
+   * cannot leak into the local file. Native surfaces are not restorable across
+   * process restarts, so restored records surface as honestly crashed. */
+  function exportRecovery(maxSessions = 500) {
+    if (!Number.isSafeInteger(maxSessions) || maxSessions < 1 || maxSessions > 5000) {
+      throw new TypeError("maxSessions must be a bounded positive integer");
+    }
+    return list({ includeClosed: false })
+      .slice(0, maxSessions)
+      .map((session) => ({
+        schemaVersion: 1,
+        tabId: session.tabId,
+        roomId: session.roomId,
+        ownerId: session.ownerId,
+        profileId: session.profileId,
+        kind: session.kind,
+        generation: session.generation,
+        url: session.kind === "personal" ? "" : checkpointOrigin(session.url),
+        title: cleanTitle(session.title),
+        bounds: session.bounds ? { ...session.bounds } : null,
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+      }));
+  }
+
+  function restoreRecovery(entries) {
+    if (!Array.isArray(entries) || entries.length > 5000) {
+      throw new TypeError("Recovery checkpoint must be a bounded array");
+    }
+    let restored = 0;
+    const at = now();
+    for (const item of entries) {
+      try {
+        if (!item || item.schemaVersion !== 1) continue;
+        const tabId = assertId(item.tabId, "tabId");
+        const roomId = assertId(item.roomId, "roomId");
+        const ownerId = assertId(item.ownerId, "ownerId");
+        const profileId = assertId(item.profileId, "profileId");
+        if (!["personal", "tab", "shared"].includes(item.kind)) continue;
+        const existing = sessions.get(tabId);
+        if (existing && existing.state !== STATES.CLOSED) continue;
+        const previousGeneration = Number.isSafeInteger(item.generation) && item.generation >= 1 ? item.generation : 1;
+        const session = {
+          tabId, roomId, ownerId, profileId, kind: item.kind,
+          generation: previousGeneration + 1,
+          state: STATES.CRASHED,
+          webContentsId: null,
+          url: item.kind === "personal" ? "" : cleanUrl(item.url || ""),
+          title: cleanTitle(item.title || ""),
+          loading: false,
+          canGoBack: false,
+          canGoForward: false,
+          audio: false,
+          crashedReason: "app-restart",
+          bounds: item.bounds ? cleanBounds(item.bounds) : null,
+          metadata: null,
+          createdAt: Number.isFinite(item.createdAt) ? item.createdAt : at,
+          updatedAt: at,
+          lastTransitionAt: at,
+          closedAt: null,
+        };
+        sessions.set(tabId, session);
+        restored += 1;
+      } catch { /* Skip a malformed checkpoint entry, never fail startup. */ }
+    }
+    return { restored };
+  }
+
   function stats() {
     const byState = {};
     for (const state of Object.values(STATES)) byState[state] = 0;
@@ -380,6 +458,8 @@ function createBrowserSessionManager(options = {}) {
     crash,
     destroy,
     removeClosed,
+    exportRecovery,
+    restoreRecovery,
     stats,
   });
 }

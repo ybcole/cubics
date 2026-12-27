@@ -186,3 +186,28 @@ test("M06.07 explicit tab delete closes the owned session and guest", () => {
   const inventory = JSON.parse(read("docs/security/runtime-inventory.json"));
   assert.ok(inventory.ipc.some((item) => item.event === "cubics:close-browser-session"));
 });
+
+test("M08.06 recovery checkpoint omits personal URLs/tokens and restores honestly crashed sessions", () => {
+  const manager = baseManager();
+  created(manager, { tabId: "personal-1", kind: "personal", url: "https://private.example/secret-path?token=abc", title: "Private" });
+  created(manager, { tabId: "live-1", kind: "tab", url: "https://example.com/private/path?token=abc", title: "Live" });
+  manager.attach("live-1", { generation: 1, webContentsId: 9 });
+  manager.markActive("live-1", 1);
+  const exported = manager.exportRecovery();
+  const personal = exported.find((entry) => entry.tabId === "personal-1");
+  const live = exported.find((entry) => entry.tabId === "live-1");
+  assert.equal(personal.url, "");
+  assert.equal(live.url, "https://example.com");
+  assert.doesNotMatch(JSON.stringify(exported), /token=abc|private\.example|secret-path/);
+
+  const next = baseManager();
+  assert.deepEqual(next.restoreRecovery(exported), { restored: 2 });
+  const restored = next.get("live-1");
+  assert.equal(restored.state, "crashed");
+  assert.equal(restored.crashedReason, "app-restart");
+  assert.equal(restored.generation, 2);
+  assert.equal(restored.url, "https://example.com/");
+  assert.equal(next.attach("live-1", { generation: 2, webContentsId: 12 }).session.state, "warming");
+  assert.equal(next.restoreRecovery([null, { schemaVersion: 1, tabId: "bad" }, { ...exported[1], tabId: "live-1" }]).restored, 0);
+  assert.equal(next.restoreRecovery([exported[0]]).restored, 0, "live session is not overwritten");
+});
