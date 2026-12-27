@@ -95,9 +95,17 @@ async function applyOperation(
       // Idempotency wins over baseRevision: retries return the original revision.
       const existing = await tx.roomOperation.findUnique({
         where: { roomId_operationId: { roomId: workspaceId, operationId: envelope.operationId } },
-        select: { revision: true },
+        select: { revision: true, actorId: true, type: true, payload: true },
       });
-      if (existing) return { kind: "duplicate", revision: existing.revision } as const;
+      if (existing) {
+        // A reused operationId must describe the same actor and exact payload;
+        // otherwise it is a collision, not an idempotent retry.
+        if (existing.actorId !== userId || existing.type !== envelope.payload.type ||
+            JSON.stringify(existing.payload) !== JSON.stringify(envelope.payload)) {
+          return { kind: "invalid", message: "Operation ID was reused with a different payload" } as const;
+        }
+        return { kind: "duplicate", revision: existing.revision } as const;
+      }
       if (envelope.baseRevision !== room.revision) {
         return { kind: "conflict", currentRevision: room.revision } as const;
       }

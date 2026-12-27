@@ -26,6 +26,8 @@ test("M13/M14/M15 operation API is authenticated, idempotent, revision-checked a
   // Concurrent duplicate insert is resolved by operation id, not a second apply.
   assert.match(source, /code === "P2002"/);
   assert.match(source, /kind: "duplicate"/);
+  assert.match(source, /existing\.actorId !== userId/);
+  assert.match(source, /Operation ID was reused with a different payload/);
 });
 
 test("M13 migration is additive, unapplied, RLS-enabled and has rollback notes", () => {
