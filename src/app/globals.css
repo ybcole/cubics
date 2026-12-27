@@ -52,8 +52,8 @@
 
     /* Canvas chat (docs/BRAND.md "Chat"): monochrome, uses global neutral tokens. */
     --chat-panel-bg: var(--color-surface);
-    --chat-self-bg: var(--color-accent);
-    --chat-self-fg: var(--color-canvas);
+    --chat-self-bg: var(--color-hover);
+    --chat-self-fg: var(--color-fg);
     --chat-other-bg: var(--color-canvas);
     --chat-other-fg: var(--color-fg);
     --chat-action-bg: var(--color-accent);
@@ -166,7 +166,37 @@
   .menu-label { @apply px-3 py-1 text-caption text-fg-subtle; }
 
   /* Canvas chat: monochrome neutral tokens only. */
-  .chat-dock { position: absolute; bottom: 16px; right: 16px; z-index: 30; width: 320px; max-width: calc(100% - 32px); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .chat-dock { position: absolute; bottom: 16px; right: 16px; z-index: 30; width: 320px; max-width: calc(100% - 32px); display: flex; flex-direction: column; gap: 0; pointer-events: none; }
+  /* Open chat has a fixed footprint so switching between space and AI chat,
+     or sending short/long messages, never changes the panel height. The
+     history panel and composer are one continuous surface (no gap). */
+  .chat-dock-open {
+    height: min(420px, calc(100dvh - 32px));
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  }
+  .chat-dock-open .chat-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .chat-dock-open .chat-panel:not(.chat-panel-idle) {
+    border-bottom: none;
+    border-radius: 8px 8px 0 0;
+    box-shadow: none;
+  }
+  .chat-dock-open .chat-composer {
+    position: relative;
+    border-top: none;
+    border-radius: 0 0 8px 8px;
+    box-shadow: none;
+  }
+  .chat-dock-open .chat-composer::after {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    border: 1px solid var(--color-line);
+    border-radius: 6px;
+    pointer-events: none;
+    opacity: 0.55;
+  }
+  .chat-dock-open .chat-history { flex: 1; min-height: 0; max-height: none; }
   .chat-panel { padding: 12px; min-width: 0; }
   /* Closed/unfocused: keep the frame's footprint but drop its surface. */
   .chat-panel-idle { @apply border-transparent shadow-none bg-transparent; }
@@ -180,17 +210,26 @@
   }
   .chat-mode-switch:hover { @apply bg-hover text-fg; }
   .chat-mode-switch[aria-pressed="true"] { color: var(--color-accent-ink); }
-  .chat-ai-row { @apply flex items-center gap-2; }
+  .chat-composer-bar { @apply flex items-center gap-2; }
   .chat-ai-select {
-    @apply bg-transparent border border-line rounded-sm text-caption text-fg-muted outline-none;
-    flex: 1; min-width: 0; height: 28px; padding: 0 8px;
+    @apply bg-transparent text-caption text-fg-muted outline-none;
+    flex: 1; min-width: 0; height: 28px; padding: 0 2px;
+    display: flex; align-items: center; cursor: pointer;
+    border: none;
   }
+  .chat-ai-select:disabled { cursor: default; opacity: 0.6; }
+  .chat-more {
+    @apply w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-full cursor-pointer bg-transparent text-fg-muted transition-colors duration-150;
+  }
+  .chat-more:hover { @apply bg-hover text-fg; }
   .chat-ai-select:focus { border-color: var(--color-line-strong); }
   .chat-history { display: flex; flex-direction: column; gap: 16px; max-height: 40vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; }
   .chat-history::-webkit-scrollbar { width: 4px; background: transparent; }
   .chat-history::-webkit-scrollbar-track, .chat-history::-webkit-scrollbar-thumb, .chat-history::-webkit-scrollbar-corner { background: transparent; }
   .chat-msg { @apply flex items-start gap-2; width: 100%; transition: opacity 500ms ease; }
   .chat-msg-self { flex-direction: row-reverse; }
+  .chat-msg-plain { display: block; width: 100%; }
+  .chat-plain-text { max-width: 100%; color: var(--color-fg); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
   .chat-avatar { @apply w-7 h-7 rounded-full shrink-0 object-cover; }
   .chat-avatar-fallback { @apply flex items-center justify-center text-caption leading-none; background: var(--chat-avatar-bg); color: var(--chat-avatar-fg); }
   .chat-body { @apply min-w-0 flex flex-col items-start; max-width: calc(100% - 36px); }
@@ -198,15 +237,85 @@
   .chat-meta { @apply flex items-baseline gap-2 mb-1 text-caption text-fg-muted; max-width: 100%; }
   .chat-meta-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-meta-time { flex-shrink: 0; }
-  .chat-bubble { @apply inline-block max-w-full px-3 py-2 rounded-lg text-small border border-line; background: var(--chat-other-bg); color: var(--chat-other-fg); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .chat-bubble {
+    @apply inline-block max-w-full px-3 py-2 rounded-lg text-small border border-line;
+    background: var(--chat-other-bg);
+    color: var(--chat-other-fg);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
   .chat-bubble-self { background: var(--chat-self-bg); color: var(--chat-self-fg); }
+  /* Safe markdown rendering for assistant chat replies. */
+  .chat-bubble.chat-markdown { white-space: normal; }
+  .chat-markdown p { margin: 0 0 6px; }
+  .chat-markdown p:last-child { margin-bottom: 0; }
+  .chat-markdown strong { font-weight: 600; }
+  .chat-markdown em { font-style: italic; }
+  .chat-markdown del { text-decoration: line-through; opacity: 0.7; }
+  .chat-markdown h3, .chat-markdown h4, .chat-markdown h5 {
+    font-weight: 600; color: var(--color-fg); margin: 8px 0 4px; line-height: 1.35;
+  }
+  .chat-markdown h3 { font-size: 15px; }
+  .chat-markdown h4 { font-size: 14px; }
+  .chat-markdown h5 { font-size: 13px; }
+  .chat-markdown code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px; padding: 1px 4px; border-radius: 4px;
+    background: var(--color-hover); color: var(--color-fg);
+  }
+  .chat-markdown pre {
+    margin: 6px 0; padding: 8px 10px; border-radius: 8px;
+    background: var(--color-surface); border: 1px solid var(--color-line);
+    overflow-x: auto; white-space: pre; max-width: 100%;
+  }
+  .chat-markdown pre code { background: transparent; padding: 0; font-size: 12px; }
+  .chat-markdown ul, .chat-markdown ol { margin: 4px 0; padding-left: 18px; }
+  .chat-markdown ul { list-style: disc; }
+  .chat-markdown ol { list-style: decimal; }
+  .chat-markdown li { margin: 2px 0; }
+  .chat-markdown blockquote {
+    margin: 6px 0; padding-left: 8px; border-left: 2px solid var(--color-line);
+    color: var(--color-fg-muted);
+  }
+  .chat-markdown hr { border: 0; border-top: 1px solid var(--color-line); margin: 8px 0; }
+  .chat-markdown a { color: var(--color-accent-ink); text-decoration: underline; overflow-wrap: anywhere; }
+  .chat-markdown .chat-table-wrap { margin: 6px 0; overflow-x: auto; max-width: 100%; }
+  .chat-markdown table { border-collapse: collapse; font-size: 12px; }
+  .chat-markdown th, .chat-markdown td { border: 1px solid var(--color-line); padding: 4px 6px; text-align: left; }
+  .chat-markdown th { font-weight: 600; background: var(--color-surface); }
   .chat-msg-system { justify-content: center; }
   .chat-status { @apply inline-block px-3 py-1 rounded-full text-caption text-fg-muted bg-hover; text-align: center; overflow-wrap: anywhere; }
-  .chat-composer { @apply flex flex-col gap-2 px-3 py-2 transition-colors duration-150; }
-  .chat-input { @apply flex-1 min-w-0 bg-transparent text-small text-fg placeholder:text-fg-muted outline-none; }
+  .chat-composer { @apply flex flex-col gap-2 px-4 py-3 transition-colors duration-150; }
+  .chat-input {
+    @apply w-full min-w-0 bg-transparent text-small text-fg placeholder:text-fg-muted outline-none;
+    min-height: 40px;
+    padding: 2px 4px;
+  }
   .chat-send { @apply w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-full cursor-pointer bg-hover text-fg-muted transition-colors duration-150 disabled:cursor-default; }
   .chat-send-ready { background: var(--chat-action-bg); color: var(--color-canvas); }
   .chat-send-ready:hover { background: var(--chat-action-hover); }
+  .chat-attach {
+    @apply w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-full cursor-pointer transition-colors duration-150;
+    background: var(--color-hover);
+    color: var(--color-fg-muted);
+  }
+  .chat-attach:hover { background: var(--color-line); color: var(--color-fg); }
+  .chat-attach.is-armed { background: var(--color-accent); color: var(--color-canvas); }
+  .chat-attach.is-armed:hover { background: var(--color-accent-hover); color: var(--color-canvas); }
+  .chat-attach:disabled,
+  .chat-attach.is-armed:disabled {
+    background: transparent !important;
+    color: var(--color-fg-muted) !important;
+    opacity: 0.25 !important;
+    cursor: default;
+  }
+  .chat-stop {
+    @apply w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-full cursor-pointer transition-colors duration-150;
+    background: var(--chat-action-bg);
+    color: var(--color-canvas);
+  }
+  .chat-stop:hover { background: var(--chat-action-hover); }
+  .chat-stop:disabled { cursor: default; opacity: 0.55; }
 
   /* === Header ========================================================== */
   .app-header { @apply sticky top-0 z-20 shrink-0 bg-canvas border-b border-line; }
@@ -275,21 +384,28 @@
   /* Brand drop shadow (same as the search bar) for bare HUD icons. */
   .hud-shadow { filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.08)); }
 
-  /* Glassmorphism, one recipe for every floating surface (documented in
-     BRAND.md): HUD chrome, menus/autosuggestions, modal dialogs and the room
-     chat. The HUD search bar is the reference. Radius stays 8px here; modals
-     keep their 12px shell. Idle chat drops the surface. */
-  .hud-glass,
-  .app-tooltip,
-  .menu,
-  .chat-panel:not(.chat-panel-idle),
-  .chat-composer {
+  /* Glassmorphism is the search bar ONLY. Every other surface that floats
+     above the canvas is opaque, so menus/hover highlights never sit on glass. */
+  .hud-glass {
     background: rgba(255, 255, 255, 0.6);
     -webkit-backdrop-filter: blur(18px) saturate(160%);
     backdrop-filter: blur(18px) saturate(160%);
     border: 1px solid rgba(255, 255, 255, 0.6);
     border-radius: 8px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  /* Opaque floating surfaces: menus, tooltips, chat and modal shells. The
+     search bar is the only glass surface. */
+  .menu,
+  .app-tooltip,
+  .chat-panel:not(.chat-panel-idle),
+  .chat-composer {
+    background: var(--color-canvas);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
   }
   /* Icon-only HUD buttons are bare: no surface, just the icon. */
   .hud-icon {
@@ -328,7 +444,7 @@
     background: rgba(0, 0, 0, 0.08);
   }
   @media (prefers-reduced-transparency: reduce) {
-    .hud-glass, .app-tooltip, .menu, .chat-panel:not(.chat-panel-idle), .chat-composer {
+    .hud-glass {
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
       background: var(--color-canvas);
@@ -692,22 +808,7 @@
     @apply flex flex-col w-full max-h-[85vh] overflow-hidden bg-canvas border border-line rounded-lg shadow-md;
     animation: slideUp var(--duration) ease;
   }
-  /* The modal is a floating surface too: same search-bar glass recipe, but it
-     keeps its 12px shell radius and 1px border width. */
-  .modal {
-    background: rgba(255, 255, 255, 0.6);
-    -webkit-backdrop-filter: blur(18px) saturate(160%);
-    backdrop-filter: blur(18px) saturate(160%);
-    border-color: rgba(255, 255, 255, 0.6);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
-  }
-  @media (prefers-reduced-transparency: reduce) {
-    .modal {
-      -webkit-backdrop-filter: none;
-      backdrop-filter: none;
-      background: var(--color-canvas);
-    }
-  }
+  /* Modal shells are opaque; only the search bar remains glass. */
   .modal-backdrop-search {
     align-items: flex-start;
     padding-top: clamp(48px, 20dvh, 160px);

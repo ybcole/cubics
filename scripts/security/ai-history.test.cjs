@@ -104,3 +104,13 @@ test("M05 AI titles are bounded and whitespace-normalized", () => {
   assert.equal(cleanTitle("   "), "New chat");
   assert.equal(cleanTitle(null), "New chat");
 });
+
+test("M05 screenshot failures keep the provider notice and save a text placeholder", () => {
+  const page = read("src/components/SpaceCanvasPage.tsx");
+  // Empty screenshot-only sends still have valid history text.
+  assert.match(page, /userContent: userMessage\.content \|\| content \|\| "Screenshot"/);
+  // A provider error is not overwritten by a secondary save error.
+  assert.match(page, /if \(!saved\.ok && !failure\) setAiError\("This chat could not be saved\."\)/);
+  assert.match(page, /if \(!failure\) setAiError\("This chat could not be saved\."\)/);
+  assert.match(page, /let failure = "";/);
+});

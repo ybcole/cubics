@@ -39,6 +39,7 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
   // embedded page at its previous viewport, so feed explicit layout pixels.
   const [guestBox, setGuestBox] = useState<{ width: number; height: number } | null>(null);
   const [hasEnteredViewport, setHasEnteredViewport] = useState(false);
+  const [captureMount, setCaptureMount] = useState(false);
   const [guestAdmitted, setGuestAdmitted] = useState(false);
   const [ready, setReady] = useState(false);
   const { partition, generation } = useGuestPartition("personal", userId, widget.id, hasEnteredViewport);
@@ -102,6 +103,19 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
     const el = containerRef.current;
     if (!el) return;
     return observeColdGuest(el, () => setHasEnteredViewport(true));
+  }, []);
+
+  // "Capture all tabs" temporarily mounts off-screen guests so their pages can
+  // be included in the AI contact sheet.
+  useEffect(() => {
+    const onStart = () => setCaptureMount(true);
+    const onEnd = () => setCaptureMount(false);
+    window.addEventListener("cubics:capture-start", onStart);
+    window.addEventListener("cubics:capture-end", onEnd);
+    return () => {
+      window.removeEventListener("cubics:capture-start", onStart);
+      window.removeEventListener("cubics:capture-end", onEnd);
+    };
   }, []);
 
   // Async keychain/profile work may finish after a pan starts. Gate the final
@@ -194,6 +208,7 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
         placeholder="Search or enter URL"
         live={canGoLive ? "off" : "unavailable"}
         onToggleLive={canGoLive ? () => onGoLive?.(currentUrl) : undefined}
+        showLive={!!onGoLive}
       />
       {error && <p className="text-caption text-danger px-2 py-1" role="alert">{error}</p>}
       <div className="widget-card-body flex-1 min-h-0 flex flex-col">
@@ -202,11 +217,13 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
           // wrapper that the guest (and its preview) fills exactly, so resizing
           // and fullscreen reflow the page instead of pinning its old size.
           <div ref={stageRef} className="flex-1 min-h-0 relative overflow-hidden">
-            {guestAdmitted && hasEnteredViewport && partition && srcUrl && srcUrl !== "about:blank" ? (
+            {((guestAdmitted && hasEnteredViewport) || captureMount) && partition && srcUrl && srcUrl !== "about:blank" ? (
               <webview
                 key={partition + ":" + generation}
                 ref={frameRef as any}
                 data-widget-id={widget.id}
+                data-capture-tab={widget.id}
+                data-capture-content="webview"
                 src={srcUrl}
                 partition={partition}
                 className="w-full h-full border-0"

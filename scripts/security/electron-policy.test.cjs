@@ -47,6 +47,24 @@ test("M04 native host permission requests reject iframes even when URL is same o
   assert.match(main,/details\.isMainFrame === false/);
   assert.match(main,/setPermissionRequestHandler/);
   assert.match(main,/setPermissionCheckHandler/);
+  // Cloudflare Turnstile iframes need storage access inside isolated guest
+  // sessions; the exception is scoped to guest sessions only.
+  assert.match(main,/guestSession &&/);
+  assert.match(main,/permission === "storage-access" \|\| permission === "top-level-storage-access"/);
+  // Consistent Chrome client hints: headers + native CDP UA override for every
+  // guest frame (including cross-origin challenge iframes).
+  assert.match(main,/Google Chrome";v="\$\{chromeMajor\}"/);
+  assert.match(main,/guest\.debugger\.attach\("1\.3"\)/);
+  assert.match(main,/Emulation\.setUserAgentOverride/);
+  assert.match(main,/fullVersionList/);
+  assert.match(main,/void applyGuestUaOverride\(guest\)/);
+  // OOPIF child targets (cross-origin Turnstile iframe) get their own override.
+  assert.match(main,/Target\.setAutoAttach/);
+  assert.match(main,/Target\.attachedToTarget/);
+  assert.match(main,/sendOverride\(childSession\)/);
+  // Guest sessions are configured before the partition is issued / webview attaches.
+  assert.match(main,/issuedGuestPartitions\.add\(partition\);[\s\S]{0,400}?setupSession\(session\.fromPartition\(partition\)\);/);
+  assert.match(main,/setupSession\(session\.fromPartition\(params\.partition\)\);/);
 });
 
 

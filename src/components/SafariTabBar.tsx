@@ -21,6 +21,8 @@ interface SafariTabBarProps {
   placeholder?: string;
   /** Circular live control, right of the URL field. Off = grey. */
   live?: "off" | "on" | "unavailable";
+  /** Device-local Home tabs never stream, so they hide the live control. */
+  showLive?: boolean;
   onToggleLive?: () => void;
 }
 
@@ -28,7 +30,7 @@ export default function SafariTabBar({
   url, onBack, onForward, onReload, onNavigate, onDelete, onMaximize,
   canGoBack = true, canGoForward = true, canReload = true,
   editable = true, placeholder = "Search or enter URL",
-  live = "unavailable", onToggleLive,
+  live = "unavailable", onToggleLive, showLive = true,
 }: SafariTabBarProps) {
   const liveDisabled = live === "unavailable" || !onToggleLive;
   return (
@@ -64,17 +66,19 @@ export default function SafariTabBar({
       </div>
 
       <div className="flex items-center justify-end">
-        <button
-          type="button"
-          className={`live-toggle tab-control ${live === "on" ? "is-live" : ""}`}
-          disabled={liveDisabled}
-          aria-pressed={live === "on"}
-          aria-label={live === "on" ? "Stop live" : "Go live"}
-          title={liveDisabled ? "Streaming is available on streaming tabs" : live === "on" ? "Stop live" : "Go live"}
-          onClick={onToggleLive}
-        >
-          <span className="live-dot" aria-hidden />
-        </button>
+        {showLive && (
+          <button
+            type="button"
+            className={`live-toggle tab-control ${live === "on" ? "is-live" : ""}`}
+            disabled={liveDisabled}
+            aria-pressed={live === "on"}
+            aria-label={live === "on" ? "Stop live" : "Go live"}
+            title={liveDisabled ? "Streaming is available on streaming tabs" : live === "on" ? "Stop live" : "Go live"}
+            onClick={onToggleLive}
+          >
+            <span className="live-dot" aria-hidden />
+          </button>
+        )}
       </div>
     </div>
   );

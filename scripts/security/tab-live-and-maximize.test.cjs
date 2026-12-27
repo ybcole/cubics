@@ -27,19 +27,21 @@ test("Every tab header has the circular live toggle; grey off, red live", () => 
   assert.match(css, /\.live-toggle\.is-live \.live-dot \{ background: var\(--color-danger\)/);
 });
 
-test("A new tab in a cloud space is Live by default; device Home stays Personal", () => {
+test("Cloud spaces create streaming tabs only; Home creates local tabs and has no live option", () => {
   const canvas = read("src/components/SpaceCanvasPage.tsx");
-  assert.match(canvas, /const kind: Widget\["type"\] = type \?\? \(localMode \? "iframe" : "live-tab"\)/);
-  // The picker's first option creates a streaming tab; Private is opt-in and
-  // the retired "Shared tab" collaborative option must be gone.
-  assert.match(canvas, /\{ label: "Tab", hint: "Streaming — everyone watches, you control it", onClick: onLive \}/);
-  assert.match(canvas, /\{ label: "Private tab", hint: "Only you; nothing is shared"/);
-  assert.doesNotMatch(canvas, /label: "Shared tab"|onShared/);
-  // Personal is explicit, so it stays private.
-  assert.match(canvas, /type: "iframe",\s*\n\s*\}\);/);
-  assert.match(canvas, /const personal = kind === "iframe"/);
-  // Local spaces cannot broadcast: only a Private tab is offered.
-  assert.match(canvas, /isHome \|\| localMode\s*\n\s*\? \[\{ label: "Private tab", hint: "Stays on this device"/);
+  assert.match(canvas, /const kind: Widget\["type"\] = localMode \? "iframe" : "live-tab"/);
+  // No Private-tab picker remains in cloud spaces, and no live option exists in Home.
+  assert.doesNotMatch(canvas, /const TabPicker|showTabPicker|label: "Private tab"|label: "Shared tab"/);
+  assert.match(canvas, /if \(e\.key === "Tab"\) \{[\s\S]*?openNewTabRef\.current\?\.\(DEFAULT_TAB_URL\)/);
+  // Existing cloud Private tabs are retired in place; Home local tabs still render.
+  assert.match(canvas, /!localMode && widget\.type === "iframe"/);
+  assert.match(canvas, /Private tabs were retired/);
+  const personal = read("src/components/PersonalTabView.tsx");
+  const bar = read("src/components/SafariTabBar.tsx");
+  assert.match(personal, /showLive=\{\!\!onGoLive\}/);
+  assert.match(bar, /showLive = true/);
+  assert.match(bar, /\{showLive && \(/);
+  assert.match(bar, /live-toggle tab-control/);
 });
 
 test("A new tab appears instantly; persistence runs in the background", () => {

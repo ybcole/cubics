@@ -71,7 +71,7 @@ test('M12.06 floating field preserves draft when focus moves to Search; IME does
 test('M12.06 canvas shortcut ignores controls/dialogs/repeats and uses existing private creation', () => {
   const canvas = read('src/components/SpaceCanvasPage.tsx');
   assert.match(canvas, /e\.defaultPrevented \|\| e\.isComposing \|\| e\.repeat/);
-  assert.match(canvas, /showTabPicker \|\| document\.querySelector\('\[role="dialog"\]'\)/);
+  assert.match(canvas, /document\.querySelector\('\[role="dialog"\]'\)/);
   assert.match(canvas, /target\?\.closest\('button, a,/);
   assert.match(canvas, /if \(e\.key === "Enter" && !e\.shiftKey\)/);
   // Enter now summons the frameless top HUD and focuses its search field.

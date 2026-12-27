@@ -63,6 +63,7 @@ export function AppHeader({
   }, []);
   const [tip, setTip] = useState<{ label: string; x: number; y: number; flip: boolean } | null>(null);
   const [rooms, setRooms] = useState<Space[]>([]);
+  const [spacesExpired, setSpacesExpired] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinCode, setJoinCode] = useState("");
@@ -91,8 +92,15 @@ export function AppHeader({
       return;
     }
     let cancelled = false;
+    setSpacesExpired(false);
     fetch("/api/spaces")
-      .then((res) => (res.ok ? res.json() : []))
+      .then((res) => {
+        if (res.status === 401) {
+          if (!cancelled) setSpacesExpired(true);
+          return [];
+        }
+        return res.ok ? res.json() : [];
+      })
       .then((data) => {
         if (!cancelled && Array.isArray(data)) setRooms(data);
       })
@@ -431,6 +439,21 @@ const showTip = (e: { currentTarget: HTMLElement }, label: string, flip: boolean
                 role="menu"
                 className="absolute left-0 top-full z-50 mt-2 flex flex-col items-center gap-2 p-1.5 max-h-96 overflow-y-auto"
               >
+                {(!signedIn || spacesExpired) && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setSpacesOpen(false); router.push("/sign-in"); }}
+                    className="hud-icon relative"
+                    aria-label={spacesExpired ? "Session expired — sign in again" : "Sign in to see your spaces"}
+                    onMouseEnter={(e) => showTip(e, spacesExpired ? "Session expired — sign in again" : "Sign in to see spaces", false)}
+                    onMouseLeave={hideTip}
+                    onFocus={(e) => showTip(e, spacesExpired ? "Session expired — sign in again" : "Sign in to see spaces", false)}
+                    onBlur={hideTip}
+                  >
+                    <LogIn className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                )}
                 {spaces.map((space) => (
                   <button
                     key={space.id}
@@ -493,7 +516,7 @@ const showTip = (e: { currentTarget: HTMLElement }, label: string, flip: boolean
             {accountOpen && (
               <div
                 role="menu"
-                className="hud-glass absolute right-0 top-full z-50 mt-2 w-60 p-1"
+                className="menu absolute right-0 top-full z-50 mt-2 w-60 p-1"
                 onMouseEnter={openAccountHover}
                 onMouseLeave={closeAccountHover}
               >
@@ -584,7 +607,7 @@ const showTip = (e: { currentTarget: HTMLElement }, label: string, flip: boolean
           <div
             role="menu"
             aria-label={`${menuSpace.name} actions`}
-            className="hud-glass pointer-events-auto fixed z-50 w-44 p-1"
+            className="menu pointer-events-auto fixed z-50 w-44 p-1"
             style={{
               left: Math.min(spaceMenu.x, window.innerWidth - 184),
               top: Math.min(spaceMenu.y, window.innerHeight - 204),

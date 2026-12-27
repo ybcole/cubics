@@ -29,5 +29,8 @@
 | [ADR-0022](0022-multi-style-byok-and-custom-endpoints.md) | Accepted in source 2026-12-20 | BYOK supports OpenAI Chat/Responses, Anthropic Messages and SSRF-guarded custom HTTPS endpoints | M05 |
 | [ADR-0023](0023-byok-validation-models-streaming.md) | Accepted in source 2026-12-20 | Validate keys on save, fetch models, stream replies for all styles, retry 429/5xx with backoff | M05 |
 | [ADR-0024](0024-copilot-style-provider-connections.md) | Accepted in source 2026-12-21 | Provider connections own many models; Copilot-style provider forms, Azure/Foundry/Ollama support, local policy and hardened transport | M05 |
+| [ADR-0025](0025-discovered-vs-selected-models.md) | Accepted in source 2026-12-21 | Discovered catalogs stay separate from user-selected models; explicit checklist, manuals, refresh preserves selections | M05 |
+| [ADR-0026](0026-ephemeral-ai-screenshots.md) | Accepted in source 2026-12-21 | Explicit canvas capture sent with one AI request via vision adapters; never stored in DB/cloud | M05 |
+| [ADR-0027](0027-cloud-streaming-only-home-local.md) | Accepted in source 2026-12-26 | Cloud spaces create streaming tabs only (legacy Private retired); Home is device-local only with no live control | M05 |
 
 **Status definitions:** Proposed (not approved) / Accepted as target (design decision only) / Implemented / Verified / Superseded. Individual ADRs carry their own dates and versions. M00 scope/governance approval is recorded for 2026-11-08; later runtime/security/release sign-off remains separate. Future ADRs use the next unused number and name the superseded record rather than silently altering history.

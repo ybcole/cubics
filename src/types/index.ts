@@ -89,6 +89,12 @@ export interface AiProviderPreset {
   azure: boolean;
 }
 
+export interface AiModelEntry {
+  id: string;
+  name: string;
+  source?: "discovered" | "manual";
+}
+
 export interface AiConnection {
   id: string;
   type: string;
@@ -96,7 +102,8 @@ export interface AiConnection {
   baseUrl: string;
   wireApi: string;
   authMode: string;
-  models: string[];
+  discoveredModels: AiModelEntry[];
+  selectedModels: AiModelEntry[];
   azureDeployment?: string;
   azureApiVersion?: string;
   hasKey: boolean;
@@ -114,7 +121,7 @@ export interface AiConnectionResult {
 
 export interface AiTestResult {
   status: string;
-  models: string[];
+  models: AiModelEntry[];
   detail?: string;
 }
 

@@ -279,9 +279,11 @@ function ViewerSurface({ widget, hostName, userName, lodZoom }: ViewerSurfacePro
       >
         {poster && !showVideo && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={poster} alt="" draggable={false} className="absolute inset-0 w-full h-full object-contain select-none opacity-70" />
+          <img src={poster} alt="" draggable={false} data-capture-tab={widget.id} data-capture-content="image" className="absolute inset-0 w-full h-full object-contain select-none opacity-70" />
         )}
         <video
+          data-capture-tab={widget.id}
+          data-capture-content="video"
           ref={videoRef}
           autoPlay
           playsInline
@@ -593,6 +595,8 @@ function StreamedTabView({
                   key={browserPartition + ":" + browserGeneration}
                   ref={webviewRef as any}
                   data-widget-id={widget.id}
+                  data-capture-tab={widget.id}
+                  data-capture-content="webview"
                   src={startUrl}
                   partition={browserPartition}
                   className="w-full h-full border-0"

@@ -10,7 +10,7 @@ const { createRecoveryBundle, openRecoveryBundle } = require("./personal-navigat
 const { getOrCreateBrowserDeviceId, browserProfileDescriptor } = require("./browser-profile.cjs");
 const { PersonalNavigationVault, protectedVaultAvailable } = require("./personal-navigation-vault.cjs");
 const {
-  AiConnectionStore, chatOnce, discoverModels, providerCatalog,
+  AiConnectionStore, chatOnce, discoverModels, parseImageInput, providerCatalog,
   streamChat, testConnection,
 } = require("./ai-byok.cjs");
 
@@ -293,18 +293,28 @@ function canUseNative(contents, requestingUrl, permission) {
 function setupSession(ses = session.defaultSession) {
   if (configuredSessions.has(ses)) return;
   configuredSessions.add(ses);
+  const guestSession = ses !== session.defaultSession;
   // Never modify remote frame-blocking headers, CSP or cross-origin policies.
   // Chromium sites control their own framing; later native WebContentsView
   // replaces disallowed embedded frames (M07).
   const ua = ses.getUserAgent().replace(/ Electron\/[\d.]+/g, "");
-  ses.setUserAgent(ua);
-  // Client hints still announce "Electron" even after the UA is cleaned. Sign-in providers and bot
-  // checks (Google, Cloudflare) read them, so drop that one brand from the hint headers.
+  ses.setUserAgent(ua, "en-US,en");
+  const chromeFull = /Chrome\/([\d.]+)/.exec(ua)?.[1] || "156.0.0.0";
+  const chromeMajor = chromeFull.split(".")[0] || "156";
+  // Electron's UA-CH still says Chromium/Electron even after the UA is cleaned.
+  // Present a consistent Chrome brand set for both headers and JS client hints
+  // so sign-in providers and Cloudflare Turnstile don't loop on bot checks.
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = details.requestHeaders;
     for (const name of Object.keys(headers)) {
       const lower = name.toLowerCase();
-      if (lower === "sec-ch-ua" || lower === "sec-ch-ua-full-version-list") {
+      if (lower === "sec-ch-ua") {
+        headers[name] = `"Not:A-Brand";v="8", "Google Chrome";v="${chromeMajor}", "Chromium";v="${chromeMajor}"`;
+      } else if (lower === "sec-ch-ua-full-version-list") {
+        headers[name] = `"Not:A-Brand";v="8.0.0.0", "Google Chrome";v="${chromeFull}", "Chromium";v="${chromeFull}"`;
+      } else if (lower === "sec-ch-ua-full-version") {
+        headers[name] = `"Google Chrome";v="${chromeFull}"`;
+      } else if (lower.startsWith("sec-ch-ua")) {
         headers[name] = String(headers[name]).replace(/,?\s*"Electron";v="[^"]*"/g, "").replace(/^\s*,\s*/, "");
       }
     }
@@ -313,6 +323,13 @@ function setupSession(ses = session.defaultSession) {
 
   ses.setPermissionRequestHandler((contents, permission, callback, details = {}) => {
     const url = details.requestingUrl || contents?.getURL?.() || "";
+    // Cloudflare Turnstile and similar challenge iframes call
+    // requestStorageAccess(); allow that only inside isolated guest sessions
+    // (never for the trusted app origin) so challenges can complete.
+    if (guestSession &&
+        (permission === "storage-access" || permission === "top-level-storage-access")) {
+      return callback(true);
+    }
     // A frame embedded in the trusted app cannot inherit the host's OS
     // microphone/camera/clipboard grant. Only the top-level app may request.
     if (details.isMainFrame === false ||
@@ -326,6 +343,10 @@ function setupSession(ses = session.defaultSession) {
       }).catch(() => callback(false));
   });
   ses.setPermissionCheckHandler((contents, permission, requestingOrigin, details = {}) => {
+    if (guestSession &&
+        (permission === "storage-access" || permission === "top-level-storage-access")) {
+      return true;
+    }
     if (details.isMainFrame === false ||
       !canUseNative(contents, requestingOrigin || "", permission)) return false;
     return (permissions.get(permissionKey(contents, permission)) || 0) > Date.now();
@@ -386,6 +407,78 @@ function setupSession(ses = session.defaultSession) {
   });
 }
 
+/** Apply a native Chrome UA override through CDP on a guest webContents. This
+ * updates HTTP client hints and navigator.userAgentData in every frame
+ * (including cross-origin challenge iframes) without JavaScript getter
+ * spoofing. */
+const uaOverrideGuests = new WeakSet();
+async function applyGuestUaOverride(guest) {
+  try {
+    const sessionUa = guest.session?.getUserAgent?.() ||
+      session.defaultSession.getUserAgent();
+    const userAgent = sessionUa.replace(/ Electron\/[\d.]+/g, "");
+    const full = /Chrome\/([\d.]+)/.exec(userAgent)?.[1] || String(process.versions.chrome || "156.0.0.0");
+    const major = full.split(".")[0] || "156";
+    const platform = process.platform === "darwin" ? "macOS"
+      : process.platform === "win32" ? "Windows" : "Linux";
+    const platformVersion = typeof app.getSystemVersion === "function" ? app.getSystemVersion() : "";
+    const architecture = process.arch === "arm64" ? "arm" : "x86";
+    const params = {
+      userAgent,
+      acceptLanguage: "en-US,en",
+      platform,
+      userAgentMetadata: {
+        brands: [
+          { brand: "Not:A-Brand", version: "8" },
+          { brand: "Google Chrome", version: major },
+          { brand: "Chromium", version: major },
+        ],
+        fullVersionList: [
+          { brand: "Not:A-Brand", version: "8.0.0.0" },
+          { brand: "Google Chrome", version: full },
+          { brand: "Chromium", version: full },
+        ],
+        fullVersion: full,
+        platform,
+        platformVersion,
+        architecture,
+        model: "",
+        mobile: false,
+        bitness: "64",
+        wow64: false,
+      },
+    };
+    const sendOverride = (sessionId) =>
+      guest.debugger.sendCommand("Emulation.setUserAgentOverride", params, sessionId);
+    if (!guest.debugger.isAttached()) guest.debugger.attach("1.3");
+    if (!uaOverrideGuests.has(guest)) {
+      uaOverrideGuests.add(guest);
+      // Cross-origin iframes (Cloudflare Turnstile) are separate OOPIF targets;
+      // a page-level override does not reach them. Auto-attach and override each
+      // child target as it appears.
+      guest.debugger.on("message", (_event, method, messageParams, sessionId) => {
+        if (method !== "Target.attachedToTarget") return;
+        const childSession = messageParams?.sessionId;
+        if (!childSession) return;
+        void (async () => {
+          try {
+            await guest.debugger.sendCommand("Target.setAutoAttach", {
+              autoAttach: true, waitForDebuggerOnStart: false, flatten: true,
+            }, childSession);
+          } catch { /* child already gone */ }
+          try { await sendOverride(childSession); } catch { /* child already gone */ }
+        })();
+      });
+    }
+    try {
+      await guest.debugger.sendCommand("Target.setAutoAttach", {
+        autoAttach: true, waitForDebuggerOnStart: false, flatten: true,
+      });
+    } catch { /* already enabled or target not ready */ }
+    await sendOverride(undefined);
+  } catch { /* debugger unavailable: session UA + headers remain active */ }
+}
+
 app.on("session-created", (ses) => {
   if (ses !== session.defaultSession) setupSession(ses);
 });
@@ -429,6 +522,11 @@ function createWindow(url) {
       event.preventDefault();
       return;
     }
+    // Re-assert session setup before the guest attaches so the very first
+    // navigation already has the cleaned UA, Chrome client hints and preload.
+    if (typeof params.partition === "string" && params.partition) {
+      setupSession(session.fromPartition(params.partition));
+    }
     delete preferences.preload;
     preferences.nodeIntegration = false;
     preferences.contextIsolation = true;
@@ -447,6 +545,8 @@ function createWindow(url) {
       return;
     }
     approvedGuestIds.add(guest.id);
+    void applyGuestUaOverride(guest);
+    guest.on("did-start-navigation", () => { void applyGuestUaOverride(guest); });
     // A click inside a guest never reaches the host DOM; report the focused
     // guest so the renderer can raise that tab to the front.
     guest.on("focus", () => {
@@ -588,6 +688,9 @@ ipcMain.handle("cubics:get-browser-partition", (event, kind, widgetId, expectedU
       ? LOCAL_GUEST_ID : await verifyBrowserAccount(expectedUserId);
     const partition = partitionForVerifiedAccount(verifiedId, kind, widgetId);
     issuedGuestPartitions.add(partition);
+    // Configure UA, client hints, permissions and the guest preload BEFORE the
+    // webview can issue its first request (session-created alone can race it).
+    setupSession(session.fromPartition(partition));
     return partition;
   };
   return serializeBrowserTask(issue);
@@ -877,7 +980,8 @@ async function validateDraft(draft) {
     baseUrl: draft.baseUrl,
     wireApi: draft.wireApi,
     authMode: draft.authMode,
-    models: draft.models || [],
+    discoveredModels: draft.discoveredModels || [],
+    selectedModels: draft.selectedModels || [],
   };
   return testConnection(connection, draftCredentials(draft));
 }
@@ -890,11 +994,14 @@ ipcMain.handle("cubics:ai-add", async (event, payload) => {
   if (status.status === "auth_failed") throw new Error(status.detail || "The provider rejected this API key");
   if (status.status === "unreachable") throw new Error(status.detail || "The provider is unreachable");
   const { connection } = await store.add(payload);
+  let updated = connection;
   if (status.status === "connected" && status.models.length > 0) {
-    const updated = store.setModels(connection.id, status.models);
-    return { connection: updated || connection, status: status.status, models: status.models };
+    updated = store.setDiscovered(connection.id, status.models) || connection;
+  } else if (payload?.type === "azure-openai" && payload?.azureDeployment) {
+    updated = store.setDiscovered(connection.id, [payload.azureDeployment]) || connection;
   }
-  return { connection, status: status.status, models: status.models };
+  // Discovered models are never activated automatically.
+  return { connection: updated, status: status.status, models: status.models };
 });
 
 ipcMain.handle("cubics:ai-update", async (event, id, payload) => {
@@ -916,11 +1023,11 @@ ipcMain.handle("cubics:ai-update", async (event, id, payload) => {
   if (status.status === "auth_failed") throw new Error(status.detail || "The provider rejected this API key");
   if (status.status === "unreachable") throw new Error(status.detail || "The provider is unreachable");
   const { connection } = await store.update(id, payload);
+  let updated = connection;
   if (status.status === "connected" && status.models.length > 0) {
-    const updated = store.setModels(connection.id, status.models);
-    return { connection: updated || connection, status: status.status, models: status.models };
+    updated = store.setDiscovered(connection.id, status.models) || connection;
   }
-  return { connection, status: status.status, models: status.models };
+  return { connection: updated, status: status.status, models: status.models };
 });
 
 ipcMain.handle("cubics:ai-remove", (event, id) => {
@@ -935,15 +1042,30 @@ ipcMain.handle("cubics:ai-test", async (event, id) => {
   if (!credentials) throw new Error("Provider not found");
   const status = await testConnection(credentials.connection, credentials);
   if (status.status === "connected" && status.models.length > 0) {
-    store.setModels(id, status.models);
+    const updated = store.setDiscovered(id, status.models);
+    return { ...status, connection: updated };
   }
   return status;
 });
 
-ipcMain.handle("cubics:ai-set-models", (event, id, models) => {
+ipcMain.handle("cubics:ai-set-selection", (event, id, selected) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  if (typeof id !== "string" || !Array.isArray(models)) throw new Error("Invalid models");
-  return getAiKeyStore().setModels(id, models);
+  if (typeof id !== "string" || !Array.isArray(selected)) throw new Error("Invalid model selection");
+  return getAiKeyStore().setSelection(id, selected);
+});
+
+ipcMain.handle("cubics:ai-add-manual-model", (event, id, payload) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  if (typeof id !== "string" || !payload || typeof payload !== "object") {
+    throw new Error("Invalid model");
+  }
+  return getAiKeyStore().addManual(id, payload.modelId, payload.name);
+});
+
+ipcMain.handle("cubics:ai-remove-selected-model", (event, id, modelId) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  if (typeof id !== "string" || typeof modelId !== "string") throw new Error("Invalid model");
+  return getAiKeyStore().removeSelected(id, modelId);
 });
 
 ipcMain.handle("cubics:ai-models", async (event, id) => {
@@ -952,8 +1074,8 @@ ipcMain.handle("cubics:ai-models", async (event, id) => {
   const credentials = store.credentials(id);
   if (!credentials) throw new Error("Provider not found");
   const models = await discoverModels(credentials.connection, credentials);
-  store.setModels(id, models);
-  return { models };
+  const connection = store.setDiscovered(id, models);
+  return { models, connection };
 });
 
 function chatTarget(payload) {
@@ -970,13 +1092,16 @@ ipcMain.handle("cubics:ai-chat", async (event, payload) => {
   const credentials = store.credentials(connectionId);
   if (!credentials) return { ok: false, error: "Provider not found" };
   try {
-    const content = await chatOnce(credentials.connection, credentials, model, payload?.messages);
+    const image = parseImageInput(payload?.image);
+    const content = await chatOnce(credentials.connection, credentials, model, payload?.messages, { image });
     return { ok: true, content };
   } catch (error) {
     const message = typeof error?.message === "string" ? error.message.slice(0, 200) : "AI request failed";
     return { ok: false, error: message };
   }
 });
+
+const activeAiStreams = new Map();
 
 ipcMain.handle("cubics:ai-stream", async (event, payload) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
@@ -986,10 +1111,13 @@ ipcMain.handle("cubics:ai-stream", async (event, payload) => {
   if (!credentials) return { ok: false, error: "Provider not found" };
   const requestId = typeof payload?.requestId === "string" ? payload.requestId.slice(0, 80) : "";
   const controller = new AbortController();
+  if (requestId) activeAiStreams.set(requestId, controller);
   const onDestroyed = () => controller.abort();
   event.sender.once("destroyed", onDestroyed);
   try {
+    const image = parseImageInput(payload?.image);
     const content = await streamChat(credentials.connection, credentials, model, payload?.messages, {
+      image,
       signal: controller.signal,
       onDelta: (text) => {
         if (!requestId || event.sender.isDestroyed()) return;
@@ -1002,8 +1130,18 @@ ipcMain.handle("cubics:ai-stream", async (event, payload) => {
     const message = typeof error?.message === "string" ? error.message.slice(0, 200) : "AI request failed";
     return { ok: false, error: message };
   } finally {
+    if (requestId && activeAiStreams.get(requestId) === controller) activeAiStreams.delete(requestId);
     try { event.sender.removeListener("destroyed", onDestroyed); } catch { /* ignore */ }
   }
+});
+
+ipcMain.handle("cubics:ai-cancel", (event, requestId) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  if (typeof requestId !== "string" || !requestId) return { cancelled: false };
+  const controller = activeAiStreams.get(requestId);
+  if (!controller) return { cancelled: false };
+  controller.abort();
+  return { cancelled: true };
 });
 
 ipcMain.handle("cubics:set-fullscreen", (event, on) => {

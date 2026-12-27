@@ -53,19 +53,24 @@ declare global {
         add: (payload: Record<string, unknown>) => Promise<import("./index").AiConnectionResult>;
         update: (id: string, payload: Record<string, unknown>) => Promise<import("./index").AiConnectionResult>;
         remove: (id: string) => Promise<{ removed: boolean }>;
-        test: (id: string) => Promise<import("./index").AiTestResult>;
-        models: (id: string) => Promise<{ models: string[] }>;
-        setModels: (id: string, models: string[]) => Promise<import("./index").AiConnection | null>;
+        test: (id: string) => Promise<import("./index").AiTestResult & { connection?: import("./index").AiConnection }>;
+        models: (id: string) => Promise<{ models: import("./index").AiModelEntry[]; connection: import("./index").AiConnection }>;
+        setSelection: (id: string, selected: import("./index").AiModelEntry[]) => Promise<import("./index").AiConnection | null>;
+        addManualModel: (id: string, payload: { modelId: string; name?: string }) => Promise<import("./index").AiConnection | null>;
+        removeSelectedModel: (id: string, modelId: string) => Promise<import("./index").AiConnection | null>;
         chat: (payload: {
           connectionId: string;
           model: string;
           messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
+          image?: { dataUrl: string };
         }) => Promise<import("./index").AiChatReply>;
         chatStream: (payload: {
           connectionId: string;
           model: string;
           messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
+          image?: { dataUrl: string };
         }, onDelta: (text: string) => void) => Promise<import("./index").AiChatReply>;
+        cancelStream: () => Promise<{ cancelled: boolean }>;
       };
       getTabMediaSourceId: (webContentsId: number) => Promise<string>;
       suggestAddress: (query: string) => Promise<{

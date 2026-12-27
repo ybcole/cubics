@@ -292,6 +292,9 @@ Establish a repeatable midrange macOS and Windows reference-device matrix early 
 - **M05.13** Support OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and SSRF-guarded custom HTTPS endpoints in BYOK settings; keep keys main-only and never log them.
 - **M05.14** Validate BYOK keys on save, fetch provider model lists, stream replies for every supported style and retry 429/5xx with bounded backoff.
 - **M05.15** Model providers as Copilot-style connections: provider-specific forms for custom/OpenAI/Anthropic/Azure/Foundry/Ollama, explicit loopback policy, Azure CLI auth, encrypted keys/headers, connection statuses and model discovery.
+- **M05.16** Keep discovered model catalogs separate from user-selected models with a searchable checklist, manual IDs, selection-preserving refreshes and a picker that shows only selected models.
+- **M05.17** Add explicit, ephemeral tab screenshots to AI chat: a contact sheet of every tab with content (off-screen webviews force-mounted), preview/remove, vision content parts for Chat/Responses/Anthropic, and no image storage in the database or cloud.
+- **M05.18** Make cloud spaces streaming-only (no Private-tab picker/creation; legacy Private rows retired) and Home device-local only with no live control.
 
 **Exit criteria (both mandatory):**
 

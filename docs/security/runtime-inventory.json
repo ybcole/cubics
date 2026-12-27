@@ -461,7 +461,7 @@
     {
       "event": "cubics:ai-add",
       "permission": "Top-level trusted app renderer only; OS safeStorage required",
-      "current": "Validates a provider-specific connection and credentials (list/probe), OS-encrypts key and custom headers, stores non-secret config; rejects auth failure/unreachable"
+      "current": "Validates a provider, OS-encrypts credentials and stores non-secret config; discovered models are stored as a catalog only and are never auto-selected"
     },
     {
       "event": "cubics:ai-remove",
@@ -476,7 +476,7 @@
     {
       "event": "cubics:ai-models",
       "permission": "Top-level trusted app renderer only; stored key or draft key used in main",
-      "current": "Discovers models for a stored connection with its key; updates stored model ids; 401/403 rejected; never returns credentials"
+      "current": "Discovers and stores the provider model catalog for a connection; preserves user selections and never activates new models"
     },
     {
       "event": "cubics:ai-stream",
@@ -491,12 +491,27 @@
     {
       "event": "cubics:ai-test",
       "permission": "Top-level trusted app renderer only",
-      "current": "Runs a connection test (model list and one-token probe fallback); returns status/models, never credentials"
+      "current": "Tests a connection and refreshes the discovered catalog; returns status and models without changing the selection"
     },
     {
-      "event": "cubics:ai-set-models",
+      "event": "cubics:ai-set-selection",
       "permission": "Top-level trusted app renderer only",
-      "current": "Adds/replaces manual model ids for a connection; bounded and validated"
+      "current": "Replaces the selected model list for a connection (exact IDs, discovered/manual source); never stores credentials"
+    },
+    {
+      "event": "cubics:ai-add-manual-model",
+      "permission": "Top-level trusted app renderer only",
+      "current": "Registers one manual model id on a connection, rejecting duplicates within that connection; exact ID preserved"
+    },
+    {
+      "event": "cubics:ai-remove-selected-model",
+      "permission": "Top-level trusted app renderer only",
+      "current": "Removes one selected model id from a connection without touching credentials or discovered catalog"
+    },
+    {
+      "event": "cubics:ai-cancel",
+      "permission": "Top-level trusted app renderer only",
+      "current": "Aborts the active AI streaming request for the caller's request id; keeps partial text on the renderer, no key exposure"
     }
   ],
   "externalServices": [
@@ -641,6 +656,21 @@
         "chat titles"
       ],
       "storage": "PostgreSQL, account-scoped text only (rolling 200 messages/chat, 100 chats/user); keys excluded"
+    },
+    {
+      "class": "AI model selections",
+      "examples": [
+        "selected model ids",
+        "manual model ids and display names"
+      ],
+      "storage": "Local provider configuration (no credentials); API keys/headers remain OS-encrypted and separate"
+    },
+    {
+      "class": "AI screenshot attachments",
+      "examples": [
+        "visible canvas capture sent with one AI request"
+      ],
+      "storage": "Ephemeral: held in renderer memory for one request; never written to PostgreSQL, Supabase Storage, disk or logs"
     }
   ]
 }

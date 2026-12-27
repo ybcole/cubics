@@ -14,6 +14,9 @@ runtimes without API keys.
 
 ## Decision
 
+> Model storage is refined by [ADR-0025](0025-discovered-vs-selected-models.md):
+> connections keep a discovered catalog and a separate selected list.
+
 1. **Connections own models.** Store v2: `{id,type,name,baseUrl,wireApi,
    authMode,models[],azureDeployment?,azureApiVersion?,keyEnc?,headersEnc?}`.
    v1 files migrate on read into one connection per legacy model; encrypted

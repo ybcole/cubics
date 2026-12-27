@@ -1,6 +1,8 @@
 "use strict";
 const { contextBridge, ipcRenderer } = require("electron");
 
+let activeStreamRequestId = null;
+
 // M04 v1: explicit methods only. Never expose ipcRenderer, channel names,
 // fs, process or a generic native command dispatcher to remote web content.
 const bridge = Object.freeze({
@@ -194,11 +196,23 @@ const bridge = Object.freeze({
       }
       return ipcRenderer.invoke("cubics:ai-models", id);
     },
-    setModels(id, models) {
-      if (typeof id !== "string" || !Array.isArray(models)) {
-        return Promise.reject(new TypeError("Invalid AI models"));
+    setSelection(id, selected) {
+      if (typeof id !== "string" || !Array.isArray(selected)) {
+        return Promise.reject(new TypeError("Invalid AI selection"));
       }
-      return ipcRenderer.invoke("cubics:ai-set-models", id, models);
+      return ipcRenderer.invoke("cubics:ai-set-selection", id, selected);
+    },
+    addManualModel(id, payload) {
+      if (typeof id !== "string" || !payload || typeof payload !== "object") {
+        return Promise.reject(new TypeError("Invalid AI model"));
+      }
+      return ipcRenderer.invoke("cubics:ai-add-manual-model", id, payload);
+    },
+    removeSelectedModel(id, modelId) {
+      if (typeof id !== "string" || typeof modelId !== "string") {
+        return Promise.reject(new TypeError("Invalid AI model"));
+      }
+      return ipcRenderer.invoke("cubics:ai-remove-selected-model", id, modelId);
     },
     chat(payload) {
       if (!payload || typeof payload !== "object") return Promise.reject(new TypeError("Invalid AI request"));
@@ -209,14 +223,20 @@ const bridge = Object.freeze({
         return Promise.reject(new TypeError("Invalid AI stream request"));
       }
       const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      activeStreamRequestId = requestId;
       const listener = (_event, message) => {
         if (message && message.requestId === requestId && message.type === "delta" &&
             typeof message.text === "string") onDelta(message.text);
       };
       ipcRenderer.on("cubics:ai-stream", listener);
       return ipcRenderer.invoke("cubics:ai-stream", { ...payload, requestId }).finally(() => {
+        if (activeStreamRequestId === requestId) activeStreamRequestId = null;
         ipcRenderer.removeListener("cubics:ai-stream", listener);
       });
+    },
+    cancelStream() {
+      if (!activeStreamRequestId) return Promise.resolve({ cancelled: false });
+      return ipcRenderer.invoke("cubics:ai-cancel", activeStreamRequestId);
     },
   },
   getScreenshotSources() {

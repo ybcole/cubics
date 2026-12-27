@@ -90,7 +90,7 @@ const MAX_SSE_BUFFER = 262144;
 const MAX_SSE_EVENT = 65536;
 const MAX_RESPONSE_CHARS = 20000;
 const REQUEST_TIMEOUT_MS = 60000;
-const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$/;
+const MODEL_PATTERN = /^[A-Za-z0-9@][A-Za-z0-9._:/@+-]{0,159}$/;
 const AZURE_API_VERSION = "2024-10-21";
 
 const LEGACY_BASE_URLS = {
@@ -244,13 +244,39 @@ function parseHeaders(raw) {
   return headers;
 }
 
-function normalizeModels(models) {
-  if (!Array.isArray(models)) return [];
-  return [...new Set(models
-    .filter((model) => typeof model === "string")
-    .map((model) => model.trim())
-    .filter((model) => MODEL_PATTERN.test(model)))]
-    .slice(0, MAX_MODELS);
+function normalizeDiscovered(models) {
+  const seen = new Set();
+  const result = [];
+  for (const model of Array.isArray(models) ? models : []) {
+    const rawId = typeof model === "string" ? model : model?.id;
+    if (typeof rawId !== "string") continue;
+    const id = rawId.trim();
+    if (!MODEL_PATTERN.test(id) || seen.has(id)) continue;
+    const rawName = typeof model?.name === "string" ? model.name.trim() : "";
+    seen.add(id);
+    result.push({ id, name: (rawName || id).slice(0, 160) });
+    if (result.length >= MAX_MODELS) break;
+  }
+  return result;
+}
+
+function normalizeSelected(selected) {
+  const seen = new Set();
+  const result = [];
+  for (const model of Array.isArray(selected) ? selected : []) {
+    const rawId = typeof model === "string" ? model : model?.id;
+    if (typeof rawId !== "string") continue;
+    const id = rawId.trim();
+    if (!MODEL_PATTERN.test(id) || seen.has(id)) continue;
+    const rawName = typeof model?.name === "string" ? model.name.trim() : "";
+    seen.add(id);
+    result.push({
+      id,
+      name: (rawName || id).slice(0, 160),
+      source: model?.source === "manual" ? "manual" : "discovered",
+    });
+  }
+  return result.slice(0, MAX_MODELS);
 }
 
 function publicConnection(connection) {
@@ -261,7 +287,8 @@ function publicConnection(connection) {
     baseUrl: connection.baseUrl,
     wireApi: connection.wireApi,
     authMode: connection.authMode,
-    models: normalizeModels(connection.models),
+    discoveredModels: normalizeDiscovered(connection.discoveredModels),
+    selectedModels: normalizeSelected(connection.selectedModels),
     ...(connection.azureDeployment ? { azureDeployment: connection.azureDeployment } : {}),
     ...(connection.azureApiVersion ? { azureApiVersion: connection.azureApiVersion } : {}),
     hasKey: typeof connection.keyEnc === "string" && connection.keyEnc.length > 0,
@@ -290,45 +317,62 @@ class AiConnectionStore {
   #load() {
     const parsed = this.#readRaw();
     if (!parsed) return [];
-    if (parsed.version === 2 && Array.isArray(parsed.connections)) {
-      return parsed.connections.filter((item) => item && typeof item.id === "string" &&
-        PROVIDER_TYPES[item.type] && typeof item.name === "string" &&
-        typeof item.baseUrl === "string" && typeof item.wireApi === "string" &&
-        typeof item.authMode === "string");
+    const raw = parsed.version === 3 && Array.isArray(parsed.connections)
+      ? parsed.connections
+      : Array.isArray(parsed.connections) ? parsed.connections
+      : Array.isArray(parsed.entries) ? parsed.entries.map((entry) => this.#migrateV1(entry)) : [];
+    return raw
+      .filter((item) => item && typeof item.id === "string" && PROVIDER_TYPES[item.type] &&
+        typeof item.name === "string" && typeof item.baseUrl === "string" &&
+        typeof item.wireApi === "string" && typeof item.authMode === "string")
+      .map((item) => this.#migrateV2(item));
+  }
+
+  #migrateV1(entry) {
+    const legacy = String(entry?.provider || "custom");
+    const type = legacy === "anthropic" ? "anthropic"
+      : legacy === "custom" ? "custom" : "openai";
+    const preset = PROVIDER_TYPES[type];
+    return {
+      id: entry.id || randomUUID(),
+      type,
+      name: entry.label || preset.defaultName,
+      baseUrl: entry.baseUrl || LEGACY_BASE_URLS[legacy] || preset.baseUrl || "https://api.openai.com/v1",
+      wireApi: entry.style === "responses" ? "responses"
+        : entry.style === "anthropic" ? "anthropic" : "chat",
+      authMode: "api-key",
+      authStyle: entry.authStyle === "x-api-key" || entry.authStyle === "api-key"
+        ? entry.authStyle : undefined,
+      models: [entry.model].filter(Boolean),
+      keyEnc: entry.key,
+      headersEnc: undefined,
+      createdAt: entry.createdAt || new Date().toISOString(),
+      updatedAt: entry.createdAt || new Date().toISOString(),
+    };
+  }
+
+  #migrateV2(connection) {
+    if (Array.isArray(connection.discoveredModels) || Array.isArray(connection.selectedModels)) {
+      return {
+        ...connection,
+        discoveredModels: normalizeDiscovered(connection.discoveredModels || []),
+        selectedModels: normalizeSelected(connection.selectedModels || []),
+      };
     }
-    if (Array.isArray(parsed.entries)) {
-      // Backward-compatible v1 migration: each old model entry becomes one
-      // connection that exposes that model.
-      return parsed.entries.map((entry) => {
-        const legacy = String(entry?.provider || "custom");
-        const type = legacy === "anthropic" ? "anthropic"
-          : legacy === "custom" ? "custom" : "openai";
-        const preset = PROVIDER_TYPES[type];
-        return {
-          id: entry.id || randomUUID(),
-          type,
-          name: entry.label || preset.defaultName,
-          baseUrl: entry.baseUrl || LEGACY_BASE_URLS[legacy] || preset.baseUrl || "https://api.openai.com/v1",
-          wireApi: entry.style === "responses" ? "responses"
-            : entry.style === "anthropic" ? "anthropic" : "chat",
-          authMode: "api-key",
-          authStyle: entry.authStyle === "x-api-key" || entry.authStyle === "api-key"
-            ? entry.authStyle : undefined,
-          models: [entry.model].filter(Boolean),
-          keyEnc: entry.key,
-          headersEnc: undefined,
-          createdAt: entry.createdAt || new Date().toISOString(),
-          updatedAt: entry.createdAt || new Date().toISOString(),
-        };
-      }).filter((item) => item.keyEnc);
-    }
-    return [];
+    // v1/v2 files only had `models`: everything previously active becomes both
+    // discovered and selected so existing workflows keep working.
+    const legacyModels = normalizeDiscovered(connection.models || []);
+    return {
+      ...connection,
+      discoveredModels: legacyModels,
+      selectedModels: legacyModels.map((model) => ({ ...model, source: "discovered" })),
+    };
   }
 
   #save(connections) {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temporary = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify({ version: 2, connections }), { mode: 0o600 });
+    fs.writeFileSync(temporary, JSON.stringify({ version: 3, connections }), { mode: 0o600 });
     fs.renameSync(temporary, this.file);
   }
 
@@ -365,7 +409,7 @@ class AiConnectionStore {
     if (preset.azure && !/^[0-9A-Za-z.-]{1,40}$/.test(azureApiVersion)) {
       throw new Error("Enter a valid Azure API version");
     }
-    const apiKey = typeof input?.apiKey === "string" ? input.apiKey.trim() : "";
+    const apiKey = authMode === "none" ? "" : (typeof input?.apiKey === "string" ? input.apiKey.trim() : "");
     if (requireKey && authMode === "api-key" && type !== "custom" &&
         (apiKey.length < 8 || apiKey.length > 512 || /[\r\n]/.test(apiKey))) {
       throw new Error("Enter a valid API key");
@@ -374,15 +418,13 @@ class AiConnectionStore {
       throw new Error("Enter a valid API key");
     }
     const headers = parseHeaders(input?.headers);
-    const models = normalizeModels(input?.models);
     const authStyle = input?.authStyle === "x-api-key" || input?.authStyle === "api-key"
       ? input.authStyle
       : (type === "anthropic" ? "x-api-key" : type === "azure-openai" || type === "foundry" ? "api-key" : "bearer");
-    if (preset.azure && models.length === 0 && azureDeployment) models.push(azureDeployment);
     return {
       id: input?.id || randomUUID(),
       type, name, baseUrl, wireApi, authMode, authStyle,
-      models,
+      discoveredModels: [], selectedModels: [],
       ...(azureDeployment ? { azureDeployment } : {}),
       ...(azureApiVersion ? { azureApiVersion } : {}),
       ...(apiKey ? { apiKey } : {}),
@@ -426,7 +468,8 @@ class AiConnectionStore {
       baseUrl: existing.baseUrl,
       wireApi: existing.wireApi,
       authMode: existing.authMode,
-      models: existing.models,
+      discoveredModels: existing.discoveredModels,
+      selectedModels: existing.selectedModels,
       ...(existing.azureDeployment ? { azureDeployment: existing.azureDeployment } : {}),
       ...(existing.azureApiVersion ? { azureApiVersion: existing.azureApiVersion } : {}),
       ...input,
@@ -434,7 +477,11 @@ class AiConnectionStore {
       createdAt: existing.createdAt,
       apiKey: "",
     }, { requireKey: false });
-    const replacementKey = typeof input?.apiKey === "string" ? input.apiKey.trim() : "";
+    const replacementKey = draft.authMode === "none" ? "" : (typeof input?.apiKey === "string" ? input.apiKey.trim() : "");
+    if (draft.authMode === "api-key" && draft.type !== "custom" &&
+        !replacementKey && !existing.keyEnc) {
+      throw new Error("Enter an API key");
+    }
     const keyEnc = replacementKey
       ? this.safeStorage.encryptString(replacementKey).toString("base64")
       : (draft.authMode === "none" ? undefined : existing.keyEnc);
@@ -459,13 +506,73 @@ class AiConnectionStore {
     return true;
   }
 
-  setModels(id, models) {
+  setDiscovered(id, models) {
+    const connections = this.#load();
+    const index = connections.findIndex((item) => item.id === id);
+    if (index < 0) return null;
+    const discovered = normalizeDiscovered(models);
+    const selected = normalizeSelected(connections[index].selectedModels);
+    // Fill names for still-present selections without changing which are active.
+    const selectedWithNames = selected.map((model) => {
+      const match = discovered.find((candidate) => candidate.id === model.id);
+      return match && model.source === "discovered" ? { ...model, name: match.name } : model;
+    });
+    connections[index] = {
+      ...connections[index],
+      discoveredModels: discovered,
+      selectedModels: selectedWithNames,
+      updatedAt: new Date().toISOString(),
+    };
+    this.#save(connections);
+    return publicConnection(connections[index]);
+  }
+
+  setSelection(id, selected) {
+    const connections = this.#load();
+    const index = connections.findIndex((item) => item.id === id);
+    if (index < 0) return null;
+    const discovered = normalizeDiscovered(connections[index].discoveredModels);
+    const normalized = normalizeSelected(selected).map((model) => {
+      const match = discovered.find((candidate) => candidate.id === model.id);
+      return match && model.source === "discovered" ? { ...model, name: match.name } : model;
+    });
+    connections[index] = {
+      ...connections[index],
+      selectedModels: normalized,
+      updatedAt: new Date().toISOString(),
+    };
+    this.#save(connections);
+    return publicConnection(connections[index]);
+  }
+
+  addManual(id, modelId, name) {
+    const connections = this.#load();
+    const index = connections.findIndex((item) => item.id === id);
+    if (index < 0) return null;
+    const trimmed = typeof modelId === "string" ? modelId.trim() : "";
+    if (!MODEL_PATTERN.test(trimmed)) throw new Error("Enter a valid model ID");
+    const selected = normalizeSelected(connections[index].selectedModels);
+    if (selected.some((model) => model.id === trimmed)) {
+      throw new Error("That model is already selected");
+    }
+    selected.push({ id: trimmed, name: (typeof name === "string" && name.trim()) ? name.trim().slice(0, 160) : trimmed, source: "manual" });
+    connections[index] = {
+      ...connections[index],
+      selectedModels: selected,
+      updatedAt: new Date().toISOString(),
+    };
+    this.#save(connections);
+    return publicConnection(connections[index]);
+  }
+
+  removeSelected(id, modelId) {
     const connections = this.#load();
     const index = connections.findIndex((item) => item.id === id);
     if (index < 0) return null;
     connections[index] = {
       ...connections[index],
-      models: normalizeModels(models),
+      selectedModels: normalizeSelected(connections[index].selectedModels)
+        .filter((model) => model.id !== modelId),
       updatedAt: new Date().toISOString(),
     };
     this.#save(connections);
@@ -638,6 +745,9 @@ async function* sseData(stream) {
 function statusError(status) {
   if (status === 401 || status === 403) return new Error("The provider rejected this API key");
   if (status === 429) return new Error("The provider rate-limited this request");
+  if (status === 502 || status === 503 || status === 504) {
+    return new Error(`The provider is temporarily unavailable (${status}). Try again in a moment.`);
+  }
   if (status === 404) return new Error("AI endpoint not found — check the base URL");
   return new Error(`Provider error (${status})`);
 }
@@ -672,29 +782,106 @@ function mergeConsecutive(messages) {
   return merged;
 }
 
-function requestBody(connection, model, messages, stream) {
+function parseImageInput(input) {
+  if (!input) return null;
+  if (typeof input?.dataUrl !== "string") throw new Error("Invalid image attachment");
+  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(input.dataUrl);
+  if (!match) throw new Error("Unsupported image attachment");
+  const mediaType = `image/${match[1]}`;
+  const base64 = match[2];
+  if (base64.length > 6_000_000) throw new Error("Image is too large");
+  const buffer = Buffer.from(base64, "base64");
+  if (buffer.length === 0 || buffer.length > 4_000_000) throw new Error("Image is too large");
+  const valid = (match[1] === "png" && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) ||
+    (match[1] === "jpeg" && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) ||
+    (match[1] === "webp" && buffer.subarray(0, 4).toString() === "RIFF" && buffer.subarray(8, 12).toString() === "WEBP");
+  if (!valid) throw new Error("Image data does not match its type");
+  return { dataUrl: input.dataUrl, mediaType, base64 };
+}
+
+function withImage(wire, messages, image) {
+  if (!image) return messages;
+  let lastUser = -1;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === "user") { lastUser = index; break; }
+  }
+  if (lastUser < 0) return messages;
+  const text = messages[lastUser].content || "Describe this screenshot.";
+  return messages.map((message, index) => {
+    if (index !== lastUser) return message;
+    if (wire === "anthropic") {
+      return {
+        role: "user",
+        content: [
+          { type: "text", text },
+          { type: "image", source: { type: "base64", media_type: image.mediaType, data: image.base64 } },
+        ],
+      };
+    }
+    if (wire === "responses") {
+      return {
+        role: "user",
+        content: [
+          { type: "input_text", text },
+          { type: "input_image", image_url: image.dataUrl },
+        ],
+      };
+    }
+    return {
+      role: "user",
+      content: [
+        { type: "text", text },
+        { type: "image_url", image_url: { url: image.dataUrl } },
+      ],
+    };
+  });
+}
+
+function mergeAnthropicMessages(messages) {
+  const merged = [];
+  const parts = (message) => Array.isArray(message.content)
+    ? message.content : [{ type: "text", text: String(message.content) }];
+  for (const message of messages) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === message.role) last.content = [...parts(last), ...parts(message)];
+    else merged.push({ role: message.role, content: parts(message) });
+  }
+  return merged;
+}
+
+function requestBody(connection, model, messages, stream, image) {
   const wire = connection.wireApi;
-  const body = buildBody(connection, wire, model, messages, stream);
+  const body = buildBody(connection, wire, model, messages, stream, image);
   if (connection.type === "azure-openai") delete body.model;
   return body;
 }
 
-function buildBody(connection, wire, model, messages, stream) {
+function buildBody(connection, wire, model, messages, stream, image) {
   if (wire === "anthropic") {
     const system = messages.filter((message) => message.role === "system")
       .map((message) => message.content).join("\n\n");
+    const nonSystem = withImage(wire, messages.filter((message) => message.role !== "system"), image);
     return {
-      model: model || connection.models[0],
+      model: model || connection.azureDeployment || connection.selectedModels?.[0]?.id,
       max_tokens: 4096,
       stream,
       ...(system ? { system } : {}),
-      messages: mergeConsecutive(messages.filter((message) => message.role !== "system")),
+      messages: image ? mergeAnthropicMessages(nonSystem)
+        : mergeConsecutive(messages.filter((message) => message.role !== "system")),
     };
   }
   if (wire === "responses") {
-    return { model: model || connection.models[0], input: messages, stream };
+    return {
+      model: model || connection.azureDeployment || connection.selectedModels?.[0]?.id,
+      input: withImage(wire, messages, image),
+      stream,
+    };
   }
-  return { model: model || connection.models[0], messages, stream };
+  return {
+    model: model || connection.azureDeployment || connection.selectedModels?.[0]?.id,
+    messages: withImage(wire, messages, image),
+    stream,
+  };
 }
 
 function extractText(wire, payload) {
@@ -744,10 +931,11 @@ function deltaFromEvent(wire, data) {
 async function readModelsPayload(payload) {
   const list = Array.isArray(payload) ? payload
     : Array.isArray(payload?.data) ? payload.data
-    : Array.isArray(payload?.models) ? payload.models : [];
-  return normalizeModels(list.map((item) => typeof item === "string" ? item
-    : typeof item?.id === "string" ? item.id
-    : typeof item?.name === "string" ? item.name : ""));
+    : Array.isArray(payload?.models) ? payload.models
+    : Array.isArray(payload?.result) ? payload.result : [];
+  return normalizeDiscovered(list.map((item) => typeof item === "string" ? { id: item }
+    : typeof item?.id === "string" ? { id: item.id, name: item.name || item.display_name }
+    : typeof item?.name === "string" ? { id: item.name, name: item.display_name } : {}));
 }
 
 async function testConnection(connection, credentials, options = {}) {
@@ -781,7 +969,8 @@ async function testConnection(connection, credentials, options = {}) {
     }
     if (response.status === 404 || response.status === 405) {
       // Auth may still be valid; probe a one-token completion when a model is known.
-      const model = connection.azureDeployment || connection.models[0];
+      const model = connection.azureDeployment ||
+        connection.selectedModels?.[0]?.id || connection.discoveredModels?.[0]?.id;
       if (!model) return { status: "models_failed", models: [], detail: "Model listing unavailable" };
       return probeConnection(connection, credentials, model, options);
     }
@@ -838,11 +1027,42 @@ async function discoverModels(connection, credentials, options = {}) {
   return readModelsPayload(payload);
 }
 
+const IMAGE_REJECTION = /image|vision|multimodal|modalit|unknown variant|expected.*text|content.*(type|array)|unsupported/i;
+
+/** Map provider HTTP failures. A 400/422 caused by an attached screenshot gets
+ * a specific notice instead of a bare "Provider error (400)". */
+async function providerHttpError(response, hasImage) {
+  const status = response.status;
+  // Only an image-bearing 400/422 needs the provider body to decide between a
+  // vision notice and a generic error. Everything else fails fast without
+  // waiting for a possibly long-lived error stream.
+  if (!((status === 400 || status === 422) && hasImage)) {
+    try { response.stream?.destroy?.(); } catch { /* ignore */ }
+    return statusError(status);
+  }
+  let body = "";
+  try {
+    body = await readCapped(response.stream, 16_384);
+  } catch {
+    try { response.stream?.destroy?.(); } catch { /* ignore */ }
+  }
+  let message = body;
+  try {
+    const parsed = JSON.parse(body);
+    message = parsed?.error?.message || parsed?.message || parsed?.error || body;
+  } catch { /* plain text body */ }
+  if (typeof message !== "string") message = JSON.stringify(message || "");
+  if (!message.trim() || IMAGE_REJECTION.test(message)) {
+    return new Error("This model doesn't support image capture. Choose a vision-capable model or remove the screenshot.");
+  }
+  return statusError(status);
+}
+
 async function chatOnce(connection, credentials, model, messages, options = {}) {
   const transport = options.transport || defaultTransport;
   const wire = connection.wireApi;
   const conversation = normalizeMessages(messages);
-  const body = JSON.stringify(requestBody(connection, model, conversation, false));
+  const body = JSON.stringify(requestBody(connection, model, conversation, false, options.image));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs || REQUEST_TIMEOUT_MS);
   if (options.signal) options.signal.addEventListener("abort", () => controller.abort(), { once: true });
@@ -854,9 +1074,12 @@ async function chatOnce(connection, credentials, model, messages, options = {}) 
       signal: controller.signal,
       timeoutMs: options.timeoutMs || REQUEST_TIMEOUT_MS,
     });
+    // The timer only bounds waiting for response headers; long generations must
+    // not be aborted mid-stream (socket inactivity still guards stalls).
+    clearTimeout(timer);
     if (response.status >= 300 && response.status < 400) throw new Error("AI endpoint redirects are not allowed");
     if (!response.status) throw new Error("The provider is unreachable");
-    if (response.status !== 200) throw statusError(response.status);
+    if (response.status !== 200) throw await providerHttpError(response, Boolean(options.image));
     const text = await readCapped(response.stream);
     let payload;
     try { payload = JSON.parse(text); } catch { throw new Error("The provider returned an invalid response"); }
@@ -873,7 +1096,7 @@ async function streamChat(connection, credentials, model, messages, options = {}
   const onDelta = typeof options.onDelta === "function" ? options.onDelta : () => {};
   const wire = connection.wireApi;
   const conversation = normalizeMessages(messages);
-  const body = JSON.stringify(requestBody(connection, model, conversation, true));
+  const body = JSON.stringify(requestBody(connection, model, conversation, true, options.image));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs || REQUEST_TIMEOUT_MS);
   if (options.signal) options.signal.addEventListener("abort", () => controller.abort(), { once: true });
@@ -885,14 +1108,13 @@ async function streamChat(connection, credentials, model, messages, options = {}
       signal: controller.signal,
       timeoutMs: options.timeoutMs || REQUEST_TIMEOUT_MS,
     });
+    // Stop the total-duration abort once the stream has started.
+    clearTimeout(timer);
     if (response.status >= 300 && response.status < 400) {
       response.stream?.destroy?.();
       throw new Error("AI endpoint redirects are not allowed");
     }
-    if (response.status !== 200) {
-      response.stream?.destroy?.();
-      throw statusError(response.status);
-    }
+    if (response.status !== 200) throw await providerHttpError(response, Boolean(options.image));
     const contentType = String(response.headers?.["content-type"] || "");
     if (contentType.includes("application/json")) {
       const text = await readCapped(response.stream);
@@ -930,6 +1152,7 @@ module.exports = {
   isPrivateAddress,
   normalizeLookupRecords,
   normalizeMessages,
+  parseImageInput,
   parseHeaders,
   providerCatalog,
   streamChat,
