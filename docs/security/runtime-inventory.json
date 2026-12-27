@@ -99,6 +99,13 @@
       "access": "Authenticated user; own avatar only"
     },
     {
+      "file": "src/app/api/users/account/route.ts",
+      "methods": [
+        "DELETE"
+      ],
+      "access": "Authenticated Clerk user only; explicit DELETE MY ACCOUNT confirmation; transaction deletes owned spaces/widgets/memberships/AI chats and unlinks other-space widgets before Clerk identity deletion"
+    },
+    {
       "file": "src/app/api/users/export/route.ts",
       "methods": [
         "GET"

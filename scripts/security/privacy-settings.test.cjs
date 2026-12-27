@@ -41,3 +41,21 @@ test("M05.06 Privacy settings expose per-Live-tab clear/export without cross-tab
   assert.match(privacy, /filter\(\(widget: \{ type\?: string; id\?: string \}\) => widget\.type === "live-tab"/);
   assert.match(privacy, /settings-live-list/);
 });
+
+test("M03.06/M05.06 account deletion requires explicit confirmation and cleans owned/account data", () => {
+  const route = read("src/app/api/users/account/route.ts");
+  const privacy = read("src/components/PrivacySettings.tsx");
+  assert.match(route, /await auth\(\)/);
+  assert.match(route, /confirmation !== "DELETE MY ACCOUNT"/);
+  assert.match(route, /prisma\.\$transaction/);
+  assert.match(route, /room\.findMany\(\{ where: \{ ownerId: userId \}/);
+  assert.match(route, /widget\.deleteMany\(\{ where: \{ roomId: \{ in: ownedIds \} \} \}\)/);
+  assert.match(route, /widget\.updateMany\(\{ where: \{ createdBy: userId \}, data: \{ createdBy: null \} \}\)/);
+  assert.match(route, /aiMessage\.deleteMany/);
+  assert.match(route, /users\.deleteUser\(userId\)/);
+  assert.match(privacy, /Permanently delete account/);
+  assert.match(privacy, /DELETE MY ACCOUNT/);
+  assert.match(privacy, /I understand this permanently deletes/);
+  const inventory = JSON.parse(read("docs/security/runtime-inventory.json"));
+  assert.ok(inventory.apis.some((entry) => entry.file === "src/app/api/users/account/route.ts"));
+});

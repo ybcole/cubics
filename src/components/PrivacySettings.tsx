@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useClerk, useUser } from "@clerk/nextjs";
 import { Download, Eraser, FileJson, LogOut, ShieldCheck, Trash2 } from "lucide-react";
 
-type Busy = "" | "clear" | "export" | "account" | "ai" | "signout";
+type Busy = "" | "clear" | "export" | "account" | "ai" | "signout" | "delete";
 
 export function PrivacySettings() {
   const { user } = useUser();
@@ -17,6 +17,8 @@ export function PrivacySettings() {
   const [desktop, setDesktop] = useState(false);
   const [liveTabs, setLiveTabs] = useState<Array<{ id: string; title: string; space: string }>>([]);
   const [liveBusy, setLiveBusy] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteAck, setDeleteAck] = useState(false);
 
   useEffect(() => {
     setDesktop(Boolean(window.cubics?.isElectron));
@@ -154,6 +156,28 @@ export function PrivacySettings() {
       setError(err instanceof Error ? err.message : "Could not delete AI chat history.");
     } finally { setBusy(""); }
   }, [user?.id]);
+
+  const deleteAccount = useCallback(async () => {
+    if (!user?.id || !deleteAck) return;
+    setBusy("delete"); setNotice(""); setError("");
+    try {
+      const res = await fetch("/api/users/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation: "DELETE MY ACCOUNT" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Could not delete your account.");
+        if (data.dataDeleted) setNotice("Your Cubics spaces and data were deleted.");
+        return;
+      }
+      await clerk?.signOut?.().catch(() => {});
+      window.location.assign("/sign-in");
+    } catch {
+      setError("Could not delete your account. Check your connection and try again.");
+    } finally { setBusy(""); }
+  }, [user?.id, deleteAck, clerk]);
 
   const signOut = useCallback(async () => {
     if (!clerk?.signOut) return;
@@ -303,6 +327,42 @@ export function PrivacySettings() {
                     {busy === "signout" ? "Signing out…" : "Sign out"}
                   </button>
                 </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {user?.id && (
+          <section className="settings-field" aria-labelledby="privacy-delete-title">
+            <div className="flex items-start gap-3">
+              <span className="settings-placeholder-icon" aria-hidden="true"><Trash2 /></span>
+              <div className="min-w-0">
+                <h3 id="privacy-delete-title" className="text-body font-medium text-fg">Delete account</h3>
+                <p className="text-small text-fg-muted mt-1">
+                  Permanently deletes your sign-in identity, spaces you own, memberships, and AI chats from Cubics. Tabs you created in other people&apos;s spaces stay but are no longer linked to you. Export anything you need first.
+                </p>
+                {!confirmDelete ? (
+                  <div className="settings-privacy-actions">
+                    <button type="button" className="btn btn-danger" disabled={busy !== ""} onClick={() => setConfirmDelete(true)}>
+                      Delete account…
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <label className="flex items-start gap-2 text-small text-fg mt-3">
+                      <input type="checkbox" checked={deleteAck} onChange={(e) => setDeleteAck(e.target.checked)} className="mt-0.5" />
+                      <span>I understand this permanently deletes my Cubics account and data and cannot be undone.</span>
+                    </label>
+                    <div className="settings-privacy-actions">
+                      <button type="button" className="btn btn-danger" disabled={!deleteAck || busy !== ""} onClick={() => { void deleteAccount(); }}>
+                        {busy === "delete" ? "Deleting…" : "Permanently delete account"}
+                      </button>
+                      <button type="button" className="btn btn-secondary" disabled={busy !== ""} onClick={() => { setConfirmDelete(false); setDeleteAck(false); }}>
+                        Cancel
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </section>
