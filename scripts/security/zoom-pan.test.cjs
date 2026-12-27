@@ -81,11 +81,14 @@ test('M10/M11 real page zoom stays render-free per frame and synchronizes scale 
  const win={requestAnimationFrame(fn){frames.set(++sequence,fn);return sequence;},cancelAnimationFrame(id){frames.delete(id);},
   dispatchEvent(){},matchMedia:()=>({matches:false})};
  const work={touch(){},hold(){},release(){},enqueue(key,fn){jobs.set(key,fn);},cancel(key){jobs.delete(key);}};
+ const outbox={hostedWrites:false,enqueueOperation:async()=>false,engineState:()=> 'idle'};
  const requireMock=name=>{
   if(name==='react')return react;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};
   if(name==='react-dom')return{flushSync:fn=>{flushes++;fn();}};
   if(name==='next/navigation')return{useParams:()=>({id:'room'})};
   if(name==='@clerk/nextjs')return{useUser:()=>({user,isLoaded:true}),useAuth:()=>({getToken})};
+  if(name.endsWith('/cloud/feature-flags'))return{useHostedCubicsApi:false};
+  if(name.endsWith('/useWorkspaceOutbox'))return{useWorkspaceOutbox:()=>outbox};
   if(name.endsWith('/camera-gesture'))return{createCameraGesture};
   if(name.endsWith('/deferred-work'))return{canvasWork:work};
   return new Proxy({__esModule:true,default:dummy},{get:(o,k)=>o[k]??dummy});

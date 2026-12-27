@@ -45,3 +45,14 @@ test("hosted API remains opt-in, never silently enabled", () => {
   assert.match(config, /NEXT_PUBLIC_CUBICS_HOSTED_API_ENABLED === "true"/);
   assert.match(config, /throw new Error\("Hosted Cubics API has not been enabled/);
 });
+
+test("M15 staged hosted outbox only activates behind explicit flag", () => {
+  const hook = read("src/lib/sync/useWorkspaceOutbox.ts");
+  const page = read("src/components/SpaceCanvasPage.tsx");
+  assert.match(hook, /if \(!useHostedCubicsApi/);
+  assert.match(hook, /createIndexedDbOutboxStore\(\)/);
+  assert.match(hook, /engine\.hydrate\(\)\.then\(\(\) => engine\.flush\(\)\)/);
+  assert.match(page, /const queuedHostedDelete = persistDelete\(id\)/);
+  assert.match(page, /if \(persistGeometry\?\.\(widget\.id/);
+  assert.match(page, /if \(!useHostedCubicsApi\) return false/);
+});

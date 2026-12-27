@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useMemo, startTransition, useState, useCall
 import { flushSync } from "react-dom";
 
 import { useAuth, useUser } from "@clerk/nextjs";
+import { useHostedCubicsApi } from "@/lib/cloud/feature-flags";
+import { useWorkspaceOutbox } from "@/lib/sync/useWorkspaceOutbox";
 import { createRoomJoinRecovery } from "@/lib/cloud/room-join-recovery.cjs";
 import { resolveRealtimeOrigin } from "@/lib/cloud/realtime-origin";
 import { Rnd } from "react-rnd";
@@ -226,6 +228,7 @@ async function captureAllTabsSheet(): Promise<string> {
 export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanvasPageProps) {
   const { user: clerkUser } = useUser();
   const { getToken } = useAuth();
+  const { enqueueOperation } = useWorkspaceOutbox({ workspaceId: roomId, getToken });
   const userName = localMode ? "You" : (clerkUser?.fullName || clerkUser?.firstName || clerkUser?.emailAddresses?.[0]?.emailAddress || "You");
   const clerkUserId = localMode ? LOCAL_USER_ID : clerkUser?.id;
   const clerkUserImageUrl = clerkUser?.imageUrl ?? null;
@@ -1685,6 +1688,23 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     }
   }, [roomId, getCenterCanvasPos, clerkUserId, localMode]);
 
+  // M15.03 staged hosted write path: only active when the explicit hosted API
+  // flag is enabled; legacy Socket.IO/API writes run otherwise.
+  const persistGeometry = useCallback((widgetId: string, geometry: { x: number; y: number; w: number; h: number }) => {
+    if (!useHostedCubicsApi) return false;
+    void enqueueOperation({
+      type: "widget.geometry", widgetId,
+      geometry: { x: geometry.x, y: geometry.y, width: geometry.w, height: geometry.h, zIndex: 0 },
+    });
+    return true;
+  }, [enqueueOperation]);
+
+  const persistDelete = useCallback((widgetId: string) => {
+    if (!useHostedCubicsApi || widgetId.startsWith("temp-")) return false;
+    void enqueueOperation({ type: "widget.delete", widgetId });
+    return true;
+  }, [enqueueOperation]);
+
   const updateWidgetUrl = useCallback((widgetId: string, url: string) => {
     setWidgets(prev => prev.map(w => w.id === widgetId ? { ...w, url } : w));
     if (localMode) {
@@ -1735,12 +1755,15 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       deleteLocalWidget(roomId, id);
       return;
     }
-    if (!id.startsWith("temp-")) {
+    const queuedHostedDelete = persistDelete(id);
+    if (!queuedHostedDelete && !id.startsWith("temp-")) {
       fetch(`/api/spaces/${roomId}/widgets?widgetId=${id}`, { method: "DELETE" }).catch(console.error);
     }
-    const sock = mainSocketRef.current || (window as any).__CUBICS_SOCKET__;
-    sock?.emit("widget:delete", id);
-  }, [roomId, localMode, clerkUserId]);
+    if (!queuedHostedDelete) {
+      const sock = mainSocketRef.current || (window as any).__CUBICS_SOCKET__;
+      sock?.emit("widget:delete", id);
+    }
+  }, [roomId, localMode, clerkUserId, persistDelete]);
 
   // Personal and Live are the same tab: switching to Live recreates the same
   // box as a Live widget (which may host its page) and removes the private one.
@@ -1910,10 +1933,11 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         setDraggingId={setDraggingId}
         setZOrder={setZOrder}
         setWidgets={setWidgets}
+        persistGeometry={persistGeometry}
       />
     ));
   }, [widgets, zoom, lodZoom, draggingId, zOrder, roomId, localMode, clerkUserId, userName,
-    deleteWidget, toggleMaximizeWidget, maximizedId, maximizedViewport, raiseWidget, convertToLive, updateWidgetUrl]);
+    deleteWidget, toggleMaximizeWidget, maximizedId, maximizedViewport, raiseWidget, convertToLive, updateWidgetUrl, persistGeometry]);
 
   return (
     <div className="h-screen relative overflow-hidden">
@@ -2385,9 +2409,10 @@ interface WidgetRendererProps {
   setDraggingId: (id: string | null) => void;
   setZOrder: React.Dispatch<React.SetStateAction<string[]>>;
   setWidgets: React.Dispatch<React.SetStateAction<Widget[]>>;
+  persistGeometry?: (widgetId: string, geometry: { x: number; y: number; w: number; h: number }) => boolean;
 }
 
-const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isDragging, zIndex, isTopmost, roomId, localMode, currentUserId, currentUserName, onDelete, onToggleMaximize, maximized, viewport, onActivate, onGoLive, onUrlChange, setDraggingId, setZOrder, setWidgets }: WidgetRendererProps) {
+const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isDragging, zIndex, isTopmost, roomId, localMode, currentUserId, currentUserName, onDelete, onToggleMaximize, maximized, viewport, onActivate, onGoLive, onUrlChange, setDraggingId, setZOrder, setWidgets, persistGeometry }: WidgetRendererProps) {
   const w = widget.w || DEFAULT_W;
   const h = widget.h || DEFAULT_H;
   const lastEmitRef = useRef(0);
@@ -2405,9 +2430,10 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
       patchLocalWidgets(roomId, [{ id: widget.id, x: newX, y: newY, w, h }]);
       return;
     }
+    if (persistGeometry?.(widget.id, { x: newX, y: newY, w, h })) return;
     fetch(`/api/spaces/${roomId}/widgets`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify([{ id: widget.id, x: newX, y: newY, w, h }]) }).catch(console.error);
     (window as any).__CUBICS_SOCKET__?.emit("widget:update", { id: widget.id, x: newX, y: newY, w, h });
-  }, [widget.id, w, h, roomId, setWidgets, localMode]);
+  }, [widget.id, w, h, roomId, setWidgets, localMode, persistGeometry]);
 
   const onResizeStop = useCallback((_: any, __: any, ref: HTMLElement, ___: any, pos: { x: number; y: number }) => {
     const newW = Number(Math.max(100, ref.offsetWidth).toFixed(1));
@@ -2419,9 +2445,10 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
       patchLocalWidgets(roomId, [{ id: widget.id, x: newX, y: newY, w: newW, h: newH }]);
       return;
     }
+    if (persistGeometry?.(widget.id, { x: newX, y: newY, w: newW, h: newH })) return;
     fetch(`/api/spaces/${roomId}/widgets`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify([{ id: widget.id, x: newX, y: newY, w: newW, h: newH }]) }).catch(console.error);
     (window as any).__CUBICS_SOCKET__?.emit("widget:update", { id: widget.id, x: newX, y: newY, w: newW, h: newH });
-  }, [widget.id, roomId, setWidgets, localMode]);
+  }, [widget.id, roomId, setWidgets, localMode, persistGeometry]);
 
   const handleDragStart = useCallback(() => {
     canvasWork.hold(widgetWorkHold.current);

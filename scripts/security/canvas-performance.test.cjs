@@ -145,11 +145,14 @@ test('M11.02 actual room page reuses widget elements across chat and pan UI rend
   const jsx=(type,props)=>{if(type?.name==='WidgetRenderer')creations++;return{type,props};};
   const user={id:'owner',fullName:'Owner',imageUrl:null}, getToken=()=>Promise.resolve(null);
   const dummy=()=>null;
+  const outbox={hostedWrites:false,enqueueOperation:async()=>false,engineState:()=> 'idle'};
   const requireMock=name=>{
     if(name==='react')return react;
     if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};
     if(name==='next/navigation')return{useParams:()=>({id:'room'})};
     if(name==='@clerk/nextjs')return{useUser:()=>({user,isLoaded:true}),useAuth:()=>({getToken})};
+    if(name.endsWith('/cloud/feature-flags'))return{useHostedCubicsApi:false};
+    if(name.endsWith('/useWorkspaceOutbox'))return{useWorkspaceOutbox:()=>outbox};
     if(name.endsWith('/latest-frame'))return{createLatestFrame:()=>({cancel(){},flush(){},push(){}})};
     return new Proxy({__esModule:true,default:dummy},{get:(target,key)=>target[key]??dummy});
   };

@@ -33,6 +33,7 @@ export function createOutboxEngine({ workspaceId, store, transport, now, createI
   const rng = random ?? Math.random;
   let state: EngineState = "idle";
   let conflicts: OutboxConflict[] = [];
+  let revision = 0;
   let syncing: Promise<{ acknowledged: string[]; conflicts: OutboxConflict[] }> | null = null;
 
   function setState(next: EngineState) {
@@ -62,6 +63,7 @@ export function createOutboxEngine({ workspaceId, store, transport, now, createI
       setState("syncing");
       try {
         const snapshot = await transport.getSnapshot(workspaceId);
+        revision = Math.max(revision, snapshot.revision);
         let commits: ServerCommit[] = [];
         if (transport.listOperations && box.list().length > 0) {
           const minBase = Math.min(...box.list().map((entry) => entry.baseRevision));
@@ -94,6 +96,7 @@ export function createOutboxEngine({ workspaceId, store, transport, now, createI
             });
             box.acknowledge(next.operationId);
             acknowledged.push(next.operationId);
+            revision = Math.max(revision, result.revision);
             await persist();
             // Later queued operations now rebase onto the accepted revision.
             const rest = box.list();
@@ -117,6 +120,7 @@ export function createOutboxEngine({ workspaceId, store, transport, now, createI
               box.replace(box.list().map((entry) => entry.operationId === next.operationId
                 ? { ...entry, status: "pending" as const } : entry));
               const fresh = await transport.getSnapshot(workspaceId);
+              revision = Math.max(revision, fresh.revision);
               const log = transport.listOperations
                 ? await transport.listOperations(workspaceId, Math.min(...box.list().map((entry) => entry.baseRevision)))
                 : { operations: [] };
@@ -176,6 +180,7 @@ export function createOutboxEngine({ workspaceId, store, transport, now, createI
     list: () => box.list(),
     conflicts: () => conflicts,
     state: () => state,
+    revision: () => revision,
     clear: async () => { box.replace([]); await store.clear(workspaceId); },
   };
 }
