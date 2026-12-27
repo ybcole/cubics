@@ -1,24 +1,11 @@
-appId: com.cubics.app
+appId: com.cubics.desktop
 productName: Cubics
-copyright: Copyright © 2026
-
 directories:
-  app: .desktop-staging
-  output: release
-  buildResources: build
-
+  output: ../release
 files:
-  - electron/**/*
-  - package.json
-  - "!**/node_modules/**"
-  - "!**/.env*"
-  - "!**/.next/**"
-  - "!**/prisma/**"
-  - "!**/server/**"
-
+  - "**/*"
+electronVersion: 45.0.0
 asar: true
-
-# electron-builder v26 integrates @electron/fuses before code signing.
 electronFuses:
   runAsNode: false
   enableCookieEncryption: true
@@ -26,23 +13,28 @@ electronFuses:
   enableNodeCliInspectArguments: false
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
+  loadBrowserProcessSpecificV8Snapshot: false
   grantFileProtocolExtraPrivileges: false
-
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+forceCodeSigning: false
 mac:
   category: public.app-category.productivity
-  target:
-    - target: dmg
-      arch: [arm64, x64]
-    - target: zip
-      arch: [arm64, x64]
   identity: null
   hardenedRuntime: false
-
+  target:
+    - dmg
+    - zip
 win:
-  target: nsis
-
+  target:
+    - nsis
+    - zip
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
 linux:
-  target: AppImage
-  category: Utility
-
-npmRebuild: false
+  category: Network
+  target:
+    - AppImage
+    - tar.gz

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { normalizedAppOrigin } = require("../electron/app-origin.cjs");
 
-function prepareDesktop({ root = path.resolve(__dirname, ".."), publicAppOrigin = process.env.CUBICS_DESKTOP_APP_URL } = {}) {
+function prepareDesktop({ root = path.resolve(__dirname, ".."), publicAppOrigin = process.env.CUBICS_DESKTOP_APP_URL || process.env.NEXT_PUBLIC_SITE_URL } = {}) {
   const origin = normalizedAppOrigin(publicAppOrigin, { packaged: true });
   const source = path.join(root, "electron");
   const stage = path.join(root, ".desktop-staging");
@@ -25,12 +25,16 @@ function prepareDesktop({ root = path.resolve(__dirname, ".."), publicAppOrigin 
     JSON.stringify({ schemaVersion: 1, appOrigin: origin }, null, 2) + "\n", { mode: 0o644 });
   fs.writeFileSync(path.join(stage, "package.json"), JSON.stringify({
     name: "cubics-desktop-shell", version: packageJson.version, private: true,
+    description: "Cubics desktop shell", author: "Cubics",
     main: "electron/main.js", dependencies: {},
   }, null, 2) + "\n", { mode: 0o644 });
   return { stage, origin };
 }
 
 if (require.main === module) {
+  // Packaged builds are pinned to the public HTTPS app origin. CUBICS_DESKTOP_APP_URL
+  // wins; NEXT_PUBLIC_SITE_URL is the local fallback for packaging from this repo.
+  require("@next/env").loadEnvConfig(process.cwd());
   const result = prepareDesktop();
   console.log("Staged public desktop shell for", result.origin);
 }
