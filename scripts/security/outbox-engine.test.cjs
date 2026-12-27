@@ -8,7 +8,7 @@ function load() {
     const base = name.replace(/^\.\//, "").replace(/^@\/lib\/sync\//, "");
     if (cache.has(base)) return cache.get(base);
     const file = path.resolve(__dirname, "../../src/lib/sync", base + ".ts");
-    const context = { exports: {}, require: req, console };
+    const context = { exports: {}, require: req, console, URL };
     vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: {
       module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true,
     } }).outputText, context);

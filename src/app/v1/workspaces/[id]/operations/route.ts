@@ -28,6 +28,14 @@ function cleanTitle(value: unknown): string | null {
   return title && title.length <= MAX_TITLE ? title : null;
 }
 
+function validLiveUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 4096) return false;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password;
+  } catch { return false; }
+}
+
 function parseOperation(body: unknown, workspaceId: string): OperationEnvelope<WorkspaceOperation> | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const envelope = body as OperationEnvelope<WorkspaceOperation>;
@@ -52,8 +60,12 @@ function parseOperation(body: unknown, workspaceId: string): OperationEnvelope<W
             url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
       } catch { return null; }
     }
-    if (widget.kind === "personal" && (widget.safeUrl !== undefined || widget.title !== "Private tab")) return null;
+    if (widget.url !== undefined) {
+      if (widget.kind !== "live" || !validLiveUrl(widget.url)) return null;
+    }
+    if (widget.kind === "personal" && (widget.safeUrl !== undefined || widget.url !== undefined || widget.title !== "Private tab")) return null;
   }
+  if (envelope.payload.type === "widget.url" && !validLiveUrl(envelope.payload.url)) return null;
   if (envelope.payload.type === "widget.geometry") {
     const g = envelope.payload.geometry;
     if (g.width > 10_000 || g.height > 10_000 ||
@@ -116,7 +128,7 @@ async function applyOperation(
         const title = cleanTitle(summary.title);
         if (!title) return { kind: "invalid", message: "Invalid widget title" } as const;
         const type = summary.kind === "live" ? "live-tab" : "iframe";
-        const url = summary.kind === "live" ? (summary.safeUrl ?? "about:blank") : "about:blank";
+        const url = summary.kind === "live" ? (summary.url ?? summary.safeUrl ?? "about:blank") : "about:blank";
         const geometry = summary.geometry;
         const nextRevision = room.revision + 1;
         const claimed = await tx.room.updateMany({
@@ -137,7 +149,7 @@ async function applyOperation(
         return { kind: "ok", revision: nextRevision, operationId: envelope.operationId } as const;
       }
 
-      if (payload.type === "widget.geometry" || payload.type === "widget.delete") {
+      if (payload.type === "widget.geometry" || payload.type === "widget.url" || payload.type === "widget.delete") {
         const widget = await tx.widget.findUnique({
           where: { id: payload.widgetId },
           select: { id: true, roomId: true, createdBy: true },
@@ -145,7 +157,7 @@ async function applyOperation(
         if (!widget || widget.roomId !== workspaceId) {
           return { kind: "conflict", currentRevision: room.revision } as const;
         }
-        const action = payload.type === "widget.geometry" ? "widget.modify" : "widget.delete";
+        const action = payload.type === "widget.delete" ? "widget.delete" : "widget.modify";
         if (!canRoomAction(role, action, {
           ownsWidget: widget.createdBy === userId,
           legacyUnowned: !widget.createdBy,
@@ -163,6 +175,13 @@ async function applyOperation(
             data: { x: g.x, y: g.y, w: g.width, h: g.height, zIndex: g.zIndex, version: { increment: 1 } },
           });
           if (updated.count !== 1) return { kind: "conflict", currentRevision: nextRevision } as const;
+        } else if (payload.type === "widget.url") {
+          if (!validLiveUrl(payload.url)) return { kind: "invalid", message: "Invalid Live tab URL" } as const;
+          const updated = await tx.widget.updateMany({
+            where: { id: payload.widgetId, roomId: workspaceId, type: "live-tab" },
+            data: { url: payload.url, version: { increment: 1 } },
+          });
+          if (updated.count !== 1) return { kind: "invalid", message: "Only Live tabs accept server URLs" } as const;
         } else {
           await tx.widget.deleteMany({ where: { id: payload.widgetId, roomId: workspaceId } });
         }

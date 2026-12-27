@@ -16,10 +16,13 @@ test("M13/M14/M15 operation API is authenticated, idempotent, revision-checked a
   assert.match(source, /currentRevision/);
   assert.match(source, /revision: \{ gt: since \}/);
   assert.match(source, /version: \{ increment: 1 \}/);
+  assert.match(source, /payload\.type === "widget\.delete" \? "widget\.delete" : "widget\.modify"/);
+  assert.match(source, /payload\.type === "widget\.url"/);
+  assert.match(source, /validLiveUrl\(payload\.url\)/);
   assert.match(source, /roomOperation\.create/);
   // Personal create must never smuggle a private destination into cloud rows.
   assert.match(source, /widget\.kind === "personal".*widget\.safeUrl !== undefined/);
-  assert.match(source, /url = summary\.kind === "live" \? \(summary\.safeUrl \?\? "about:blank"\) : "about:blank"/);
+  assert.match(source, /url = summary\.kind === "live" \? \(summary\.url \?\? summary\.safeUrl \?\? "about:blank"\) : "about:blank"/);
   // Concurrent duplicate insert is resolved by operation id, not a second apply.
   assert.match(source, /code === "P2002"/);
   assert.match(source, /kind: "duplicate"/);

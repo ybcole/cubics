@@ -9,7 +9,7 @@ function load() {
     if (cache.has(name)) return cache.get(name);
     const file = path.resolve(__dirname, "../../src/lib/sync", name.replace(/^\.\//, "") + ".ts");
     const source = fs.readFileSync(file, "utf8");
-    const context = { exports: {}, require: req, console };
+    const context = { exports: {}, require: req, console, URL };
     vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
       module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true,
     } }).outputText, context);
@@ -116,4 +116,20 @@ test("M14.03 bounded exponential backoff and foreign workspace rejection", () =>
     outbox: [entry({ type: "widget.geometry", widgetId: "widget-1", geometry: geometry(1) })],
     serverCommits: [{ revision: 1, operationId: "dup", payload: { type: "workspace.rename", name: "A" } },
       { revision: 2, operationId: "dup", payload: { type: "workspace.rename", name: "B" } }] }), /Duplicate/);
+});
+
+test("M14.05 widget URL operations validate, supersede on delete and conflict explicitly", () => {
+  const urlOp = { type: "widget.url", widgetId: "widget-1", url: "https://example.com/a" };
+  assert.throws(() => mod.createOutbox({ workspaceId: "room-1", createId: () => "op-x" }).enqueue({ type: "widget.url", widgetId: "widget-1", url: "https://u:p@example.com" }, 0), /without credentials/);
+  const local = entry(urlOp, { operationId: "op-url" });
+  const same = mod.reconcileOutbox({ workspaceId: "room-1", serverRevision: 2, outbox: [local],
+    serverCommits: [{ revision: 2, payload: urlOp }] });
+  assert.equal(same.remaining.length, 0);
+  assert.equal(JSON.stringify(same.acknowledged), '["op-url"]');
+  const conflict = mod.reconcileOutbox({ workspaceId: "room-1", serverRevision: 2, outbox: [local],
+    serverCommits: [{ revision: 2, payload: { ...urlOp, url: "https://example.com/b" } }] });
+  assert.equal(conflict.conflicts[0].reason, "url-conflict");
+  const deleted = mod.reconcileOutbox({ workspaceId: "room-1", serverRevision: 2, outbox: [local],
+    serverCommits: [{ revision: 2, payload: { type: "widget.delete", widgetId: "widget-1" } }] });
+  assert.equal(JSON.stringify(deleted.superseded), '["op-url"]');
 });

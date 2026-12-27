@@ -1658,6 +1658,22 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       };
       setWidgets(prev => [...prev, optimistic]);
       setZOrder(prev => [...prev.filter(id => id !== widgetId), widgetId]);
+      if (useHostedCubicsApi && !personal) {
+        const queued = await enqueueOperation({
+          type: "widget.create",
+          widget: {
+            id: widgetId, workspaceId: roomId, kind: "live", title,
+            geometry: { x, y, width: w, height: h, zIndex: 0 }, version: null, url,
+          },
+        });
+        if (!queued) throw new Error("Hosted operation queue unavailable");
+        if (cancelledCreatesRef.current.delete(widgetId)) {
+          void enqueueOperation({ type: "widget.delete", widgetId });
+          return;
+        }
+        setWidgets(prev => prev.map(item => item.id === widgetId ? { ...item, pending: false } : item));
+        return;
+      }
       const res = await fetch(`/api/spaces/${roomId}/widgets`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1686,7 +1702,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       setZOrder(prev => prev.filter(id => id !== widgetId));
       window.alert("Could not create the tab. Check your connection and try again.");
     }
-  }, [roomId, getCenterCanvasPos, clerkUserId, localMode]);
+  }, [roomId, getCenterCanvasPos, clerkUserId, localMode, enqueueOperation]);
 
   // M15.03 staged hosted write path: only active when the explicit hosted API
   // flag is enabled; legacy Socket.IO/API writes run otherwise.
@@ -1711,13 +1727,17 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       patchLocalWidgets(roomId, [{ id: widgetId, url }]);
       return;
     }
+    if (useHostedCubicsApi) {
+      void enqueueOperation({ type: "widget.url", widgetId, url });
+      return;
+    }
     fetch(`/api/spaces/${roomId}/widgets`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify([{ id: widgetId, url }]),
     }).catch(console.error);
     mainSocketRef.current?.emit("widget:update", { id: widgetId, url });
-  }, [roomId, localMode]);
+  }, [roomId, localMode, enqueueOperation]);
 
   const openInNewWidget = useCallback(async (url: string) => {
     const title = (() => { try { return new URL(url).hostname.replace("www.", ""); } catch { return url.slice(0, 40); } })();

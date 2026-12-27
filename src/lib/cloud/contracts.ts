@@ -29,6 +29,8 @@ export interface WidgetSummary {
   version: number | null; // null for unversioned legacy widgets
   // Sensitive personal browser URLs never travel implicitly in this DTO.
   safeUrl?: string;
+  // Full live-tab URL for explicit operation payloads only; never personal.
+  url?: string;
 }
 export interface OperationEnvelope<T> {
   protocolVersion: typeof CUBICS_API_VERSION;
@@ -52,6 +54,7 @@ export interface ApiFailure {
 export type WorkspaceOperation =
   | { type: "widget.create"; widget: WidgetSummary }
   | { type: "widget.geometry"; widgetId: string; geometry: WidgetGeometry }
+  | { type: "widget.url"; widgetId: string; url: string }
   | { type: "widget.delete"; widgetId: string }
   | { type: "workspace.rename"; name: string };
 

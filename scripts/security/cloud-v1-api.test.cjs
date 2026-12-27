@@ -55,4 +55,6 @@ test("M15 staged hosted outbox only activates behind explicit flag", () => {
   assert.match(page, /const queuedHostedDelete = persistDelete\(id\)/);
   assert.match(page, /if \(persistGeometry\?\.\(widget\.id/);
   assert.match(page, /if \(!useHostedCubicsApi\) return false/);
+  assert.match(page, /type: "widget\.create"/);
+  assert.match(page, /type: "widget\.url"/);
 });

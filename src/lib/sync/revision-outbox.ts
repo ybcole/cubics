@@ -27,7 +27,7 @@ export interface ServerCommit {
 
 export interface OutboxConflict {
   entry: OutboxEntry;
-  reason: "geometry-conflict" | "create-exists" | "operation-conflict";
+  reason: "geometry-conflict" | "url-conflict" | "create-exists" | "operation-conflict";
   serverRevision: number;
 }
 
@@ -68,8 +68,15 @@ export function validateOperationEnvelope<T>(envelope: OperationEnvelope<T>): vo
 
 function targetId(operation: WorkspaceOperation): string | null {
   if (operation.type === "widget.create") return operation.widget.id;
-  if (operation.type === "widget.geometry" || operation.type === "widget.delete") return operation.widgetId;
+  if (operation.type === "widget.geometry" || operation.type === "widget.url" || operation.type === "widget.delete") return operation.widgetId;
   return null;
+}
+function isHttpUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 4096) return false;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password;
+  } catch { return false; }
 }
 
 export function validateWorkspaceOperation(operation: WorkspaceOperation): void {
@@ -77,6 +84,8 @@ export function validateWorkspaceOperation(operation: WorkspaceOperation): void 
   if (operation.type === "widget.create") {
     assertId(operation.widget?.id, "widget.id");
     if (typeof operation.widget.workspaceId !== "string") throw new TypeError("widget.workspaceId required");
+    if (operation.widget.kind === "personal" && operation.widget.url !== undefined) throw new TypeError("Personal widget URLs are device-only");
+    if (operation.widget.url !== undefined && !isHttpUrl(operation.widget.url)) throw new TypeError("Widget URL must be http(s) without credentials");
   } else if (operation.type === "widget.geometry") {
     assertId(operation.widgetId, "widgetId");
     const g = operation.geometry;
@@ -86,6 +95,9 @@ export function validateWorkspaceOperation(operation: WorkspaceOperation): void 
       throw new TypeError("Geometry values must be finite numbers");
     }
     if (g.width < 0 || g.height < 0) throw new TypeError("Geometry size cannot be negative");
+  } else if (operation.type === "widget.url") {
+    assertId(operation.widgetId, "widgetId");
+    if (!isHttpUrl(operation.url)) throw new TypeError("Widget URL must be http(s) without credentials");
   } else if (operation.type === "widget.delete") {
     assertId(operation.widgetId, "widgetId");
   } else if (operation.type === "workspace.rename") {
@@ -238,7 +250,7 @@ export function reconcileOutbox(input: ReconcileInput): ReconcileResult {
       if (entry.payload.type === "widget.delete") {
         acknowledged.push(entry.operationId);
         acknowledgedIds.add(entry.operationId);
-      } else if (entry.payload.type === "widget.geometry") {
+      } else if (entry.payload.type === "widget.geometry" || entry.payload.type === "widget.url") {
         superseded.push(entry.operationId);
       } else if (entry.payload.type === "widget.create") {
         conflict = { entry: { ...entry, status: "conflict" }, reason: "create-exists", serverRevision: input.serverRevision };
@@ -270,6 +282,19 @@ export function reconcileOutbox(input: ReconcileInput): ReconcileResult {
         }
         conflict = { entry: { ...entry, status: "conflict" }, reason: "geometry-conflict", serverRevision: commit.revision };
         break;
+      }
+      if (entry.payload.type === "widget.url" && sameWidget && serverOp.type === "widget.url") {
+        if (serverOp.url === entry.payload.url) {
+          acknowledged.push(entry.operationId);
+          acknowledgedIds.add(entry.operationId);
+          obsolete = true;
+          break;
+        }
+        conflict = { entry: { ...entry, status: "conflict" }, reason: "url-conflict", serverRevision: commit.revision };
+        break;
+      }
+      if (entry.payload.type === "widget.url" && sameWidget && serverOp.type === "widget.create") {
+        continue; // navigation replay onto the created row is valid
       }
       if (entry.payload.type === "widget.create" && sameWidget && serverOp.type === "widget.create") {
         if (JSON.stringify(entry.payload.widget) === JSON.stringify(serverOp.widget)) {
