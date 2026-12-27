@@ -151,7 +151,10 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
       window.cubics.registerBrowserSession("personal", widget.id, widget.roomId, userId, guestId)
         .catch(() => { registeredGuestRef.current = 0; });
     };
-    const onReady = () => { setReady(true); updateHistory(); registerSession(); };
+    const onReady = () => {
+      setReady(true); updateHistory(); registerSession();
+      try { (frame as any).setZoomFactor?.(1); } catch {}
+    };
     const onNavigate = (event: Event) => {
       const next = (event as Event & { url?: string }).url || frame.getURL();
       updateHistory();

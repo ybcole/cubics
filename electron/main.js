@@ -663,6 +663,19 @@ function createWindow(url) {
       return;
     }
     approvedGuestIds.add(guest.id);
+    // M10: canvas zoom must not become guest page zoom. Shared Home profiles
+    // persist per-origin zoom, so a stray pinch/ctrl-wheel previously left
+    // Home pages smaller than fresh streaming-tab profiles. Lock guests to
+    // 100% and heal already-persisted values on every load.
+    const resetGuestZoom = () => {
+      try {
+        if (!guest.isDestroyed() && Math.abs(guest.getZoomFactor() - 1) > 0.001) guest.setZoomFactor(1);
+      } catch {}
+    };
+    guest.on("zoom-changed", (event) => { event.preventDefault(); resetGuestZoom(); });
+    guest.on("did-finish-load", resetGuestZoom);
+    guest.on("did-navigate", resetGuestZoom);
+    guest.on("did-navigate-in-page", resetGuestZoom);
     void applyGuestUaOverride(guest);
     guest.on("did-start-navigation", () => { void applyGuestUaOverride(guest); });
     // A click inside a guest never reaches the host DOM; report the focused

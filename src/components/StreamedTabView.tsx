@@ -448,7 +448,10 @@ function StreamedTabView({
       window.cubics.registerBrowserSession("tab", widget.id, widget.roomId, currentUserId, guestId)
         .catch(() => { registeredGuestRef.current = 0; });
     };
-    const onReady = () => { setReady(true); updateHistory(); registerSession(); };
+    const onReady = () => {
+      setReady(true); updateHistory(); registerSession();
+      try { (wv as any).setZoomFactor?.(1); } catch {}
+    };
     const onNavigate = (event: Event) => {
       const value = (event as Event & { url?: string }).url || wv.getURL();
       if (value && value !== "about:blank") {
