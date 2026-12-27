@@ -28,9 +28,12 @@ interface PersonalTabViewProps {
   isDragging?: boolean;
   /** Turn this tab into a Live tab at its current URL (shares the page). */
   onGoLive?: (url: string) => void;
+  /** True when another tab is above this one; body clicks then raise it first. */
+  inactive?: boolean;
+  onActivate?: () => void;
 }
 
-function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = false, isDragging = false, onGoLive }: PersonalTabViewProps) {
+function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = false, isDragging = false, onGoLive, inactive = false, onActivate }: PersonalTabViewProps) {
   const frameRef = useRef<WebviewElement | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -212,6 +215,13 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
       />
       {error && <p className="text-caption text-danger px-2 py-1" role="alert">{error}</p>}
       <div className="widget-card-body flex-1 min-h-0 flex flex-col">
+        {inactive && onActivate && (
+          <div
+            className="widget-raise-shield"
+            aria-hidden="true"
+            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); onActivate(); }}
+          />
+        )}
         {isElectron ? (
           // Same structure as a streaming tab's own page: a flexible, clipped
           // wrapper that the guest (and its preview) fills exactly, so resizing

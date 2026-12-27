@@ -172,30 +172,75 @@
      history panel and composer are one continuous surface (no gap). */
   .chat-dock-open {
     height: min(420px, calc(100dvh - 32px));
+    background: var(--color-canvas);
+    border: 1px solid var(--color-line);
     border-radius: 8px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
   }
-  .chat-dock-open .chat-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  /* The dock is the single card surface (and outer shadow); children stay
+     transparent so the top corners round like the bottom ones. */
+  .chat-dock-open .chat-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 12px 0; }
   .chat-dock-open .chat-panel:not(.chat-panel-idle) {
-    border-bottom: none;
-    border-radius: 8px 8px 0 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
     box-shadow: none;
   }
   .chat-dock-open .chat-composer {
     position: relative;
-    border-top: none;
-    border-radius: 0 0 8px 8px;
+    margin: 12px;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    background: var(--color-canvas);
     box-shadow: none;
   }
-  .chat-dock-open .chat-composer::after {
-    content: "";
-    position: absolute;
-    inset: 4px;
-    border: 1px solid var(--color-line);
-    border-radius: 6px;
-    pointer-events: none;
-    opacity: 0.55;
+  /* Only the open dock carries an outer shadow; nothing inside the chat does. */
+  .chat-dock-open .menu,
+  .chat-dock-open .menu.chat-model-menu,
+  .chat-dock-open .menu.chat-history-menu,
+  .chat-dock-open .app-tooltip {
+    box-shadow: none;
   }
+  .chat-model-menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    z-index: 30;
+    max-height: min(360px, calc(100dvh - 180px));
+    margin-bottom: 4px;
+    overflow-y: auto;
+    border-radius: 8px;
+  }
+  .chat-model-option { align-items: flex-start; }
+  .chat-history-row { position: relative; display: flex; align-items: center; }
+  .chat-history-open { padding-right: 44px; }
+  .chat-history-date { margin-left: auto; flex-shrink: 0; transition: opacity 120ms ease; }
+  .chat-history-delete {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    color: var(--color-fg-muted);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+  }
+  .chat-history-row:hover .chat-history-delete,
+  .chat-history-row:focus-within .chat-history-delete {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .chat-history-delete:hover { background: var(--color-hover); color: var(--color-danger); }
+  .chat-history-delete:disabled { opacity: 0; pointer-events: none; }
+  .chat-history-row:hover .chat-history-date,
+  .chat-history-row:focus-within .chat-history-date { opacity: 0; }
   .chat-dock-open .chat-history { flex: 1; min-height: 0; max-height: none; }
   .chat-panel { padding: 12px; min-width: 0; }
   /* Closed/unfocused: keep the frame's footprint but drop its surface. */
@@ -285,11 +330,11 @@
   .chat-markdown th { font-weight: 600; background: var(--color-surface); }
   .chat-msg-system { justify-content: center; }
   .chat-status { @apply inline-block px-3 py-1 rounded-full text-caption text-fg-muted bg-hover; text-align: center; overflow-wrap: anywhere; }
-  .chat-composer { @apply flex flex-col gap-2 px-4 py-3 transition-colors duration-150; }
+  .chat-composer { @apply flex flex-col gap-2 px-3 py-2 transition-colors duration-150; }
   .chat-input {
     @apply w-full min-w-0 bg-transparent text-small text-fg placeholder:text-fg-muted outline-none;
-    min-height: 40px;
-    padding: 2px 4px;
+    min-height: 34px;
+    padding: 0;
   }
   .chat-send { @apply w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-full cursor-pointer bg-hover text-fg-muted transition-colors duration-150 disabled:cursor-default; }
   .chat-send-ready { background: var(--chat-action-bg); color: var(--color-canvas); }
@@ -924,6 +969,8 @@
   .react-rnd.dragging video { visibility: hidden; pointer-events: none; }
   .react-rnd.dragging .widget-card-body { background: var(--color-surface); }
   .react-rnd.dragging [data-camera-guest="true"] .bg-black { background: var(--color-surface); }
+  /* Capture forces off-screen tab cards to render so guests can be captured. */
+  body[data-capturing="true"] .widget-card { content-visibility: visible !important; }
   .canvas-interactive iframe,
   .canvas-interactive webview,
   .canvas-interactive video { pointer-events: none !important; }
@@ -988,6 +1035,9 @@
   .live-toggle:disabled:hover { border-color: var(--color-line-strong); }
   .live-toggle:disabled:hover .live-dot { background: var(--color-fg-subtle); }
   .widget-card-body { @apply flex-1 relative min-h-0 overflow-hidden; }
+  /* Lower tabs keep their header usable, but a click anywhere in the page
+     raises the tab first (guest clicks never reach the host DOM). */
+  .widget-raise-shield { position: absolute; inset: 0; z-index: 20; cursor: pointer; }
   .widget-drag-placeholder {
     @apply hidden w-full h-full bg-surface items-center justify-center;
   }

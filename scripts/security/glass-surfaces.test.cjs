@@ -35,10 +35,10 @@ test("HUD menus and address suggestions are opaque menu surfaces", () => {
   assert.match(address, /"menu absolute left-0 right-0 top-full[^"]*"/);
 });
 
-test("Saved-chats dropdown inside chat uses the opaque menu surface", () => {
+test("History dropdown inside chat uses the opaque menu surface", () => {
   const page = read("src/components/SpaceCanvasPage.tsx");
   const css = read("src/app/globals.css");
-  assert.match(page, /className="menu absolute right-3 top-11 z-30/);
+  assert.match(page, /className="menu chat-history-menu absolute right-3 top-11 z-30/);
   // No nested glass override for chat menus.
   assert.doesNotMatch(css, /\.chat-panel \.menu[^{]*backdrop-filter/);
 });

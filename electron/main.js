@@ -548,10 +548,16 @@ function createWindow(url) {
     void applyGuestUaOverride(guest);
     guest.on("did-start-navigation", () => { void applyGuestUaOverride(guest); });
     // A click inside a guest never reaches the host DOM; report the focused
-    // guest so the renderer can raise that tab to the front.
-    guest.on("focus", () => {
+    // guest so the renderer can raise that tab to the front. `input-event`
+    // catches every mouse down, including when that guest was already focused
+    // (where `focus` does not fire again, e.g. after raising another tab header).
+    const reportGuestClick = () => {
       const host = guest.hostWebContents;
       if (host && !host.isDestroyed()) host.send("cubics:guest-focus", guest.id);
+    };
+    guest.on("focus", reportGuestClick);
+    guest.on("input-event", (_event, inputEvent) => {
+      if (inputEvent && inputEvent.type === "mouseDown") reportGuestClick();
     });
     const hostId = guest.hostWebContents?.id;
     const remember = () => {

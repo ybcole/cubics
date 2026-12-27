@@ -72,8 +72,10 @@ test("M05 AI chat UI saves new chats, lists saved chats and never broadcasts the
   assert.match(page, /fetch\("\/api\/ai\/threads"/);
   assert.match(page, /\/messages`/);
   assert.match(page, /title="New chat"/);
-  assert.match(page, /title="Saved chats"/);
-  assert.match(page, /Saved chats/);
+  assert.match(page, /title="History"/);
+  assert.match(page, /<p className="menu-label">History<\/p>/);
+  assert.match(page, /method: "DELETE"/);
+  assert.match(page, /className="chat-history-delete"/);
   assert.match(page, /Chats are saved to your account\./);
   const aiBlock = page.slice(page.indexOf("const sendAiMessage"), page.indexOf("const handleSendMessage"));
   assert.doesNotMatch(aiBlock, /mainSocketRef|emit\("chat:/);

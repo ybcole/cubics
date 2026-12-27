@@ -41,6 +41,9 @@ interface StreamedTabViewProps {
   isResizing?: boolean;
   /** Quantized canvas zoom — only changes in coarse steps so tabs don't re-render every wheel tick. */
   lodZoom?: number;
+  /** True when another tab is above this one; body clicks then raise it first. */
+  inactive?: boolean;
+  onActivate?: () => void;
 }
 
 function normalizeUrl(value: string): string {
@@ -325,6 +328,8 @@ function StreamedTabView({
   isDragging = false,
   isResizing = false,
   lodZoom = 1,
+  inactive = false,
+  onActivate,
 }: StreamedTabViewProps) {
   const webviewRef = useRef<WebviewElement | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -577,6 +582,13 @@ function StreamedTabView({
         onToggleLive={hosting ? stopHosting : startHosting}
       />
       <div className="widget-card-body flex-1 min-h-0 flex flex-col">
+        {inactive && onActivate && (
+          <div
+            className="widget-raise-shield"
+            aria-hidden="true"
+            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); onActivate(); }}
+          />
+        )}
         <div className="widget-drag-placeholder" aria-hidden style={{ display: isDragging && !isResizing ? "flex" : "none" }} />
 
         {!isElectron ? (

@@ -573,8 +573,14 @@ test("M05 canvas capture builds a contact sheet of every tab and sends no image 
   assert.match(page, /document\.querySelectorAll<HTMLElement>\("\[data-capture-content\]"\)/);
   assert.match(page, /computeSheetLayout\(captures\.length\)/);
   assert.match(page, /window\.dispatchEvent\(new Event\("cubics:capture-start"\)\)/);
+  assert.match(page, /document\.body\.dataset\.capturing = "true"/);
+  assert.match(page, /function waitForGuestLoad\(element: HTMLElement, timeoutMs = 4000\)/);
+  assert.match(page, /if \(!loading && url && url !== "about:blank"\)/);
   assert.match(page, /window\.dispatchEvent\(new Event\("cubics:capture-end"\)\)/);
   assert.match(page, /guest\.capturePage\(\)/);
+  // Sending with an armed capture recaptures the latest tabs first.
+  assert.match(page, /let attachment = aiAttachment;/);
+  assert.match(page, /const latest = await captureAllTabsSheet\(\);/);
   assert.match(page, /No tab content to capture/);
   assert.match(page, /What's on my tabs right now\?/);
   assert.doesNotMatch(page, /Attached image|contact sheet of the tabs|Describe the visible tab content in this screenshot/);
@@ -597,16 +603,16 @@ test("M05 contact sheet layout stays compact and bounded", () => {
   const one = computeSheetLayout(1);
   assert.equal(one.cols, 1);
   assert.equal(one.rows, 1);
-  assert.equal(one.width, 1280);
+  assert.equal(one.width, 1600);
   const four = computeSheetLayout(4);
   assert.equal(four.cols, 2);
   assert.equal(four.rows, 2);
-  const five = computeSheetLayout(5);
-  assert.equal(five.cols, 3);
-  assert.equal(five.rows, 2);
+  const nine = computeSheetLayout(9);
+  assert.equal(nine.cols, 3);
+  assert.equal(nine.rows, 3);
   for (const count of [1, 2, 4, 5, 9, 12, 20]) {
     const layout = computeSheetLayout(count);
-    assert.ok(layout.width <= 2048 && layout.height <= 2048, `sheet ${count} bounded`);
+    assert.ok(layout.width <= 3072 && layout.height <= 3072, `sheet ${count} bounded`);
   }
 });
 

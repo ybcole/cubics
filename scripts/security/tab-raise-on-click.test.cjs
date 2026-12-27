@@ -14,17 +14,26 @@ test("Pressing a tab anywhere raises it: host chrome clicks and guest focus both
   assert.match(canvas, /onGuestFocus/);
   assert.match(canvas, /getWebContentsId/);
   assert.match(canvas, /data-widget-id/);
+  // Lower tabs cover their body with a raise shield so clicks anywhere in the
+  // page (including native webview guests) raise the tab before interacting.
+  assert.match(canvas, /isTopmost=\{zOrder\.length > 0 && zOrder\[zOrder\.length - 1\] === widget\.id\}/);
+  assert.match(canvas, /inactive=\{!isTopmost\}/);
+  assert.match(read("src/components/StreamedTabView.tsx"), /className="widget-raise-shield"/);
+  assert.match(read("src/components/PersonalTabView.tsx"), /className="widget-raise-shield"/);
+  assert.match(read("src/app/globals.css"), /\.widget-raise-shield \{ position: absolute; inset: 0; z-index: 20; cursor: pointer; \}/);
 });
 
 test("Guest focus notification is main-originated, approved-guest-only and numeric", () => {
   const main = read("electron/main.js");
-  assert.match(main, /guest\.on\("focus"/);
+  assert.match(main, /guest\.on\("focus", reportGuestClick\)/);
+  assert.match(main, /guest\.on\("input-event", \(_event, inputEvent\) => \{[\s\S]*?inputEvent\.type === "mouseDown"[\s\S]*?reportGuestClick\(\);/);
   assert.match(main, /host\.send\("cubics:guest-focus", guest\.id\)/);
   // Only guests that passed the issued-session check register this listener.
   const attach = main.slice(main.indexOf('on("did-attach-webview"'), main.indexOf('on("did-navigate", remember)'));
   assert.match(attach, /isIssuedGuestSession\(guest\)/);
   assert.match(attach, /approvedGuestIds\.add\(guest\.id\)/);
-  assert.match(attach, /guest\.on\("focus"/);
+  assert.match(attach, /guest\.on\("focus", reportGuestClick\)/);
+  assert.match(attach, /guest\.on\("input-event"/);
 
   const preload = read("electron/preload.js");
   assert.match(preload, /onGuestFocus\(callback\)/);

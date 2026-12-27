@@ -29,7 +29,8 @@ import {
   Square,
   MoreHorizontal,
   Plus,
-  History } from "lucide-react";
+  History,
+  Trash2 } from "lucide-react";
 import { createPreviewMotion } from "@/lib/canvas/preview-motion";
 import { cameraDiagnostics } from "@/lib/canvas/frame-diagnostics";
 import { canvasWork } from "@/lib/canvas/deferred-work";
@@ -108,13 +109,10 @@ function drawContained(
   );
 }
 
-function waitForGuestLoad(element: HTMLElement, timeoutMs = 2500): Promise<void> {
+function waitForGuestLoad(element: HTMLElement, timeoutMs = 4000): Promise<void> {
   return new Promise((resolve) => {
-    const guest = element as unknown as { isLoading?: () => boolean };
-    if (typeof guest.isLoading !== "function" || !guest.isLoading()) {
-      resolve();
-      return;
-    }
+    const guest = element as unknown as { isLoading?: () => boolean; getURL?: () => string };
+    const startedAt = performance.now();
     let done = false;
     const finish = () => {
       if (done) return;
@@ -123,7 +121,15 @@ function waitForGuestLoad(element: HTMLElement, timeoutMs = 2500): Promise<void>
     };
     element.addEventListener("did-finish-load", finish, { once: true });
     element.addEventListener("did-fail-load", finish, { once: true });
-    setTimeout(finish, timeoutMs);
+    const check = () => {
+      if (done) return;
+      const loading = typeof guest.isLoading === "function" ? guest.isLoading() : false;
+      const url = typeof guest.getURL === "function" ? guest.getURL() : "";
+      if (!loading && url && url !== "about:blank") { finish(); return; }
+      if (performance.now() - startedAt >= timeoutMs) { finish(); return; }
+      setTimeout(check, 100);
+    };
+    check();
   });
 }
 
@@ -138,14 +144,17 @@ interface TabCapture {
  * placeholders and empty tabs are never included. */
 async function captureAllTabsSheet(): Promise<string> {
   window.dispatchEvent(new Event("cubics:capture-start"));
+  document.body.dataset.capturing = "true";
   try {
     await new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     });
+    // Give newly force-mounted guests a beat to start navigating before waiting.
+    await new Promise((resolve) => setTimeout(resolve, 120));
     const webviews = Array.from(document.querySelectorAll<HTMLElement>("webview[data-capture-content]"));
     await Promise.race([
       Promise.all(webviews.map((element) => waitForGuestLoad(element))),
-      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+      new Promise<void>((resolve) => setTimeout(resolve, 4500)),
     ]);
 
     const groups = new Map<string, HTMLElement[]>();
@@ -207,8 +216,9 @@ async function captureAllTabsSheet(): Promise<string> {
       drawContained(context, capture.image, capture.width, capture.height,
         x, y, layout.cellWidth, layout.cellHeight);
     });
-    return sheet.toDataURL("image/jpeg", 0.82);
+    return sheet.toDataURL("image/jpeg", 0.88);
   } finally {
+    delete document.body.dataset.capturing;
     window.dispatchEvent(new Event("cubics:capture-end"));
   }
 }
@@ -230,7 +240,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   // device and are never emitted to the realtime service.
   const [chatMode, setChatMode] = useState<"space" | "ai">("space");
   const [aiChoices, setAiChoices] = useState<Array<{
-    connectionId: string; model: string; label: string;
+    connectionId: string; model: string; modelName: string; providerName: string;
   }>>([]);
   const [aiTarget, setAiTarget] = useState("");
   const [aiMessages, setAiMessages] = useState<Array<{
@@ -1194,7 +1204,8 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         .flatMap((connection) => connection.selectedModels.map((model) => ({
           connectionId: connection.id,
           model: model.id,
-          label: `${connection.name} · ${model.name || model.id}`,
+          modelName: model.name || model.id,
+          providerName: connection.name,
         })));
       setAiChoices(choices);
       setAiTarget((current) => choices.some((choice) => `${choice.connectionId}::${choice.model}` === current)
@@ -1224,6 +1235,21 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       setAiThreads(Array.isArray(data.threads) ? data.threads : []);
     } catch { /* keep the last known list */ }
   }, [localMode, isHome]);
+
+  const deleteAiThread = useCallback(async (id: string) => {
+    try {
+      const response = await fetch(`/api/ai/threads/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!response.ok && response.status !== 404) return;
+      if (aiThreadId === id) {
+        aiThreadSeq.current += 1;
+        setAiThreadId(null);
+        setAiMessages([]);
+        setAiThreadLoading(false);
+        setAiError("");
+      }
+      await refreshAiThreads();
+    } catch { /* keep the row if the request could not be sent */ }
+  }, [aiThreadId, refreshAiThreads]);
 
   const loadAiThread = useCallback(async (id: string) => {
     const seq = ++aiThreadSeq.current;
@@ -1336,7 +1362,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     const target = aiChoices.find((choice) => `${choice.connectionId}::${choice.model}` === aiTarget);
     if (!target) { setAiError("Configure a provider and models in Settings to start."); return; }
     const createdAt = new Date().toISOString();
-    const attachment = aiAttachment;
+    let attachment = aiAttachment;
     // Never tell the model it received a screenshot/contact sheet: it should
     // answer about the tabs' content as if it were simply looking at them.
     const providerText = attachment
@@ -1375,6 +1401,14 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
           failure = "This chat could not be saved.";
           setAiError(failure);
         }
+      }
+      // Recapture right before sending so the AI sees the latest tab content,
+      // not the state from when the capture icon was clicked.
+      if (attachment) {
+        try {
+          const latest = await captureAllTabsSheet();
+          attachment = { dataUrl: latest, mediaType: "image/jpeg" };
+        } catch { /* fall back to the armed capture */ }
       }
       const providerThread = [...aiMessages, { ...userMessage, content: providerText }].slice(-200);
       const providerMessages = buildAiContext(providerThread.map(({ role, content: text }) => ({
@@ -1485,12 +1519,19 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     if (list) list.scrollTop = list.scrollHeight;
   }, [chatOpen]);
 
+  const lastAiContentLength = aiMessages.length > 0 ? aiMessages[aiMessages.length - 1].content.length : 0;
+
   useEffect(() => {
-    const list = chatListRef.current;
-    if (!chatOpen || !list) return;
-    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
-    if (nearBottom) list.scrollTop = list.scrollHeight;
-  }, [chatOpen, chatMode, chatMessages.length, aiMessages.length, aiBusy]);
+    if (!chatOpen) return;
+    // Always pin to the newest message: after sending, when a thread loads, and
+    // on every streamed delta (the last message's length changes without its
+    // array length changing).
+    const frame = requestAnimationFrame(() => {
+      const list = chatListRef.current;
+      if (list) list.scrollTop = list.scrollHeight;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [chatOpen, chatMode, chatMessages.length, aiMessages.length, aiBusy, lastAiContentLength, aiError, aiThreadLoading]);
 
   useEffect(() => {
     if (chatOpen && chatMode === "ai") chatInputRef.current?.focus();
@@ -1851,6 +1892,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         lodZoom={lodZoom}
         isDragging={draggingId === widget.id}
         zIndex={1000 + Math.max(0, (depth.get(widget.id) ?? 0))}
+        isTopmost={zOrder.length > 0 && zOrder[zOrder.length - 1] === widget.id}
         roomId={roomId}
         localMode={localMode}
         currentUserId={clerkUserId}
@@ -2002,8 +2044,8 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                     <button
                       type="button"
                       className="btn-icon-sm tab-control text-fg-muted"
-                      title="Saved chats"
-                      aria-label="Saved chats"
+                      title="History"
+                      aria-label="History"
                       aria-expanded={aiThreadsOpen}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => { setAiThreadsOpen((open) => !open); void refreshAiThreads(); }}
@@ -2014,22 +2056,34 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                 )}
               </div>
               {chatMode === "ai" && aiThreadsOpen && (
-                <div className="menu absolute right-3 top-11 z-30 w-64 max-h-72 overflow-y-auto" role="menu" aria-label="Saved AI chats">
-                  <p className="menu-label">Saved chats</p>
-                  {aiThreads.length === 0 && <div className="menu-item" aria-disabled="true">No saved chats</div>}
+                <div className="menu chat-history-menu absolute right-3 top-11 z-30 w-64 max-h-72 overflow-y-auto" role="menu" aria-label="AI chat history">
+                  <p className="menu-label">History</p>
+                  {aiThreads.length === 0 && <div className="menu-item" aria-disabled="true">No chat history yet</div>}
                   {aiThreads.map((thread) => (
-                    <button
-                      key={thread.id}
-                      type="button"
-                      role="menuitem"
-                      className={`menu-item w-full text-left ${thread.id === aiThreadId ? "is-active" : ""}`}
-                      onClick={() => { void loadAiThread(thread.id); setAiThreadsOpen(false); }}
-                    >
-                      <span className="truncate">{thread.title}</span>
-                      <span className="text-caption text-fg-subtle ml-auto">
-                        {new Date(thread.updatedAt).toLocaleDateString()}
-                      </span>
-                    </button>
+                    <div key={thread.id} className="chat-history-row">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`menu-item chat-history-open text-left ${thread.id === aiThreadId ? "is-active" : ""}`}
+                        onClick={() => { void loadAiThread(thread.id); setAiThreadsOpen(false); }}
+                      >
+                        <span className="truncate">{thread.title}</span>
+                        <span className="chat-history-date text-caption text-fg-subtle">
+                          {new Date(thread.updatedAt).toLocaleDateString()}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="chat-history-delete"
+                        aria-label={`Delete ${thread.title}`}
+                        title="Delete chat"
+                        disabled={aiBusy && thread.id === aiThreadId}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => { e.stopPropagation(); void deleteAiThread(thread.id); }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}
@@ -2142,32 +2196,11 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                     onClick={() => setAiMenuOpen((open) => !open)}
                   >
                     <span className="truncate flex-1">
-                      {aiChoices.find((choice) => `${choice.connectionId}::${choice.model}` === aiTarget)?.label
+                      {aiChoices.find((choice) => `${choice.connectionId}::${choice.model}` === aiTarget)?.modelName
                         || "No models configured"}
                     </span>
                     <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   </button>
-                  {aiMenuOpen && aiChoices.length > 0 && (
-                    <div className="menu absolute bottom-full left-0 right-0 mb-1 z-30 max-h-56 overflow-y-auto" role="listbox" aria-label="AI model">
-                      {aiChoices.map((choice) => {
-                        const value = `${choice.connectionId}::${choice.model}`;
-                        return (
-                          <button
-                            key={value}
-                            type="button"
-                            role="option"
-                            aria-selected={value === aiTarget}
-                            className="menu-item"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => { setAiTarget(value); setAiMenuOpen(false); }}
-                          >
-                            <span className="truncate flex-1">{choice.label}</span>
-                            {value === aiTarget && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div className="flex-1" />
@@ -2239,6 +2272,30 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                 </button>
               )}
             </div>
+            {chatMode === "ai" && aiMenuOpen && aiChoices.length > 0 && (
+              <div className="menu chat-model-menu" role="listbox" aria-label="AI model" data-ai-model-menu>
+                {aiChoices.map((choice) => {
+                  const value = `${choice.connectionId}::${choice.model}`;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      role="option"
+                      aria-selected={value === aiTarget}
+                      className="menu-item chat-model-option"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => { setAiTarget(value); setAiMenuOpen(false); }}
+                    >
+                      <span className="min-w-0 flex-1 flex flex-col">
+                        <span className="truncate text-small text-fg">{choice.modelName}</span>
+                        <span className="truncate text-caption text-fg-subtle">{choice.providerName}</span>
+                      </span>
+                      {value === aiTarget && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </form>
         </div>
       )}
@@ -2310,6 +2367,7 @@ interface WidgetRendererProps {
   lodZoom: number;
   isDragging: boolean;
   zIndex: number;
+  isTopmost: boolean;
   roomId: string;
   localMode?: boolean;
   currentUserId?: string | null;
@@ -2326,7 +2384,7 @@ interface WidgetRendererProps {
   setWidgets: React.Dispatch<React.SetStateAction<Widget[]>>;
 }
 
-const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isDragging, zIndex, roomId, localMode, currentUserId, currentUserName, onDelete, onToggleMaximize, maximized, viewport, onActivate, onGoLive, onUrlChange, setDraggingId, setZOrder, setWidgets }: WidgetRendererProps) {
+const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isDragging, zIndex, isTopmost, roomId, localMode, currentUserId, currentUserName, onDelete, onToggleMaximize, maximized, viewport, onActivate, onGoLive, onUrlChange, setDraggingId, setZOrder, setWidgets }: WidgetRendererProps) {
   const w = widget.w || DEFAULT_W;
   const h = widget.h || DEFAULT_H;
   const lastEmitRef = useRef(0);
@@ -2465,6 +2523,8 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
           onUrlChange={onUrlChange}
           isDragging={isDragging}
           lodZoom={lodZoom}
+          inactive={!isTopmost}
+          onActivate={handleActivate}
         />
       ) : widget.createdBy !== currentUserId ? (
         <div className="widget-card h-full flex items-center justify-center px-4 text-center" role="status">
@@ -2479,6 +2539,8 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
           maximized={maximized}
           isDragging={isDragging}
           onGoLive={localMode ? undefined : (url) => onGoLive(widget.id, url)}
+          inactive={!isTopmost}
+          onActivate={handleActivate}
         />
       )}
       </div>

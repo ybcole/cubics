@@ -18,15 +18,18 @@ obligations.
    `[data-capture-content]` elements by `data-capture-tab`: webviews via
    `capturePage()`, live stream `<video>` frames, and posters. Off-screen Home
    webviews are force-mounted for the capture (`cubics:capture-start` /
-   `cubics:capture-end`) and briefly awaited. Captures are laid out in a compact
-   grid (1 tab: one cell; 2–4: two columns; 5+: three columns) whose longest
-   edge is capped at 2048px, then encoded as JPEG (~0.82). Browser headers,
+   `cubics:capture-end`), off-screen cards are forced to render
+   (`content-visibility: visible`), and guests are awaited until their URL has
+   loaded (up to 4s) before capturePage runs. Captures are laid out in a compact
+   grid (1 tab: one cell; 2–8: two columns; 9+: three columns) whose longest
+   edge is capped at 3072px, then encoded as JPEG (~0.82). Browser headers,
    placeholders, empty tabs, HUD, chat, remote cursors and the Next.js dev badge
    are never part of the image. If no tab has content, capture reports “No tab
    content to capture.”
-3. **Ephemeral, never stored.** The image exists in renderer memory as a
-   preview chip, is sent with exactly one AI request from the main process, and
-   is discarded. It is never written to PostgreSQL, Supabase Storage, disk or
+3. **Ephemeral, never stored.** The image exists in renderer memory as an armed
+   capture, is recaptured immediately before sending so the latest tab content
+   is used, is sent with exactly one AI request from the main process, and is
+   discarded. It is never written to PostgreSQL, Supabase Storage, disk or
    logs. Chat history stores only the user text (or the word “Screenshot” when
    no text was typed); no schema change is required.
 4. **Provider vision adapters.** The outbound user turn carries:
