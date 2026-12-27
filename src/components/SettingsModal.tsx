@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useUser } from "@clerk/nextjs";
-import { Bell, CalendarDays, Clock3, Mail, Settings2, ShieldCheck, Sparkles, UserRound, X } from "lucide-react";
+import { Bell, CalendarDays, Clock3, Lock, Mail, Settings2, ShieldCheck, Sparkles, UserRound, X } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { AccountSettings } from "@/components/AccountSettings";
 import { AiSettings } from "@/components/AiSettings";
+import { PrivacySettings } from "@/components/PrivacySettings";
 
 interface SettingsModalProps {
   open: boolean;
@@ -28,6 +29,8 @@ const SECTIONS = [
     description: "Choose the emails you receive from Cubics." },
   { id: "schedules", label: "Schedules", group: "General", icon: CalendarDays,
     description: "Keep your workspace routines in one place." },
+  { id: "privacy", label: "Privacy", group: "General", icon: Lock,
+    description: "Control browsing data, AI chat history, and account access on this device." },
   { id: "ai", label: "Model providers", group: "General", icon: Sparkles,
     description: "Connect your own model providers with API keys that stay on this device." },
 ] as const;
@@ -71,7 +74,7 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
                       type="button"
                       className={`settings-nav-item ${active ? "is-active" : ""}`}
                       aria-current={active ? "page" : undefined}
-                      aria-controls={`settings-${item.id === "account" ? "account" : "placeholder"}`}
+                      aria-controls={`settings-${item.id === "account" || item.id === "ai" || item.id === "privacy" ? item.id : "placeholder"}`}
                       onClick={() => setSection(item.id)}
                     >
                       <Icon aria-hidden="true" />
@@ -107,7 +110,10 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
           <section id="settings-ai" className="settings-panel" hidden={section !== "ai"} aria-labelledby="ai-settings-title">
             <AiSettings />
           </section>
-          {section !== "account" && section !== "ai" && (
+          <section id="settings-privacy" className="settings-panel" hidden={section !== "privacy"} aria-labelledby="privacy-settings-title">
+            {section === "privacy" && <PrivacySettings />}
+          </section>
+          {section !== "account" && section !== "ai" && section !== "privacy" && (
             <section id="settings-placeholder" className="settings-panel" aria-labelledby="settings-placeholder-title">
               <header className="settings-section-header">
                 <h2 id="settings-placeholder-title" className="text-h2 text-fg">{selected.label}</h2>

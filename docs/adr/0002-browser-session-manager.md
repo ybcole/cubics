@@ -23,3 +23,7 @@ Native bounds compositor, IPC, resource budgeting and recovery. Additional nativ
 Twitch navigation state survives repeated pan/zoom/sidebar/space views; native focus/clipping/capture parity on macOS/Windows; no unintended destroy events.
 
 **Status gate:** Do not change this ADR's status to Implemented until code is merged and integration tested; Verified additionally requires release-grade evidence and named review. A future incompatible decision must supersede this ADR explicitly.
+
+## Implementation progress — 2026-12-27
+- Added the main-process lifecycle contract module [`electron/browser-session-manager.cjs`](../../electron/browser-session-manager.cjs) and unit coverage [`browser-session-manager.test.cjs`](../../scripts/security/browser-session-manager.test.cjs). It owns stable tab IDs, profile/workspace scope, generations, explicit states (`uninitialized → warming → active/background/suspended/crashed/closed`), view detach without session destruction, stale-generation/stale-webContents rejection, authorization hooks and bounded metadata.
+- **Still legacy adapter:** React still mounts `<webview>` for the running browser surface. The manager is not yet the component that creates native guests; binding renderer widget IDs to main-owned guests, recovery checkpoints (M08), resource tiers (M09), and `WebContentsView` compositor (M07) remain open. Status stays **Accepted as target**, not Implemented.

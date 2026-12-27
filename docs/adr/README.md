@@ -32,5 +32,6 @@
 | [ADR-0025](0025-discovered-vs-selected-models.md) | Accepted in source 2026-12-21 | Discovered catalogs stay separate from user-selected models; explicit checklist, manuals, refresh preserves selections | M05 |
 | [ADR-0026](0026-ephemeral-ai-screenshots.md) | Accepted in source 2026-12-21 | Explicit canvas capture sent with one AI request via vision adapters; never stored in DB/cloud | M05 |
 | [ADR-0027](0027-cloud-streaming-only-home-local.md) | Accepted in source 2026-12-26 | Cloud spaces create streaming tabs only (legacy Private retired); Home is device-local only with no live control | M05 |
+| [ADR-0028](0028-outbox-and-revision-reconciliation.md) | Proposed contract 2026-12-27; not wired | Durable idempotent outbox, server revisions and deterministic geometry/rename conflict reconciliation | M13–M15, M21 |
 
 **Status definitions:** Proposed (not approved) / Accepted as target (design decision only) / Implemented / Verified / Superseded. Individual ADRs carry their own dates and versions. M00 scope/governance approval is recorded for 2026-11-08; later runtime/security/release sign-off remains separate. Future ADRs use the next unused number and name the superseded record rather than silently altering history.

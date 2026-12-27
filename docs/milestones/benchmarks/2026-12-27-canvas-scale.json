@@ -1,0 +1,88 @@
+{
+  "date": "2026-12-27T06:29:21.142Z",
+  "node": "v22.15.0",
+  "platform": "darwin",
+  "kind": "headless-baseline",
+  "note": "Not an Electron frame-rate or multi-display certification; M21 still requires real-device benchmarks.",
+  "rows": [
+    {
+      "tabs": 10,
+      "spatialLookup": {
+        "iterations": 400,
+        "medianMs": 0.0073,
+        "p95Ms": 0.0083,
+        "maxMs": 0.0315
+      },
+      "raiseTopmost": {
+        "iterations": 1000,
+        "medianMs": 0.0004,
+        "p95Ms": 0.0005,
+        "maxMs": 0.5476
+      },
+      "sessionLifecycleMs": 0.756,
+      "outboxReconcile": {
+        "iterations": 20,
+        "medianMs": 0.0182,
+        "p95Ms": 0.0201,
+        "maxMs": 0.0221
+      },
+      "rssMB": 119.8,
+      "heapUsedMB": 26
+    },
+    {
+      "tabs": 25,
+      "spatialLookup": {
+        "iterations": 400,
+        "medianMs": 0.0139,
+        "p95Ms": 0.0161,
+        "maxMs": 0.0313
+      },
+      "raiseTopmost": {
+        "iterations": 1000,
+        "medianMs": 0.0004,
+        "p95Ms": 0.0009,
+        "maxMs": 0.0627
+      },
+      "sessionLifecycleMs": 0.34,
+      "outboxReconcile": {
+        "iterations": 20,
+        "medianMs": 0.044,
+        "p95Ms": 0.0529,
+        "maxMs": 0.4948
+      },
+      "rssMB": 120.6,
+      "heapUsedMB": 25.4
+    },
+    {
+      "tabs": 100,
+      "spatialLookup": {
+        "iterations": 400,
+        "medianMs": 0.0489,
+        "p95Ms": 0.057,
+        "maxMs": 0.1463
+      },
+      "raiseTopmost": {
+        "iterations": 1000,
+        "medianMs": 0.0013,
+        "p95Ms": 0.0024,
+        "maxMs": 0.038
+      },
+      "sessionLifecycleMs": 0.516,
+      "outboxReconcile": {
+        "iterations": 20,
+        "medianMs": 0.1591,
+        "p95Ms": 0.1832,
+        "maxMs": 0.1895
+      },
+      "rssMB": 124.5,
+      "heapUsedMB": 27.8
+    }
+  ],
+  "gates": {
+    "spatialLookupP95Under2ms": true,
+    "raiseTopmostP95Under0_5ms": true,
+    "sessionLifecycleUnder200ms": true,
+    "outboxReconcileP95Under200ms": true
+  },
+  "passed": true
+}
