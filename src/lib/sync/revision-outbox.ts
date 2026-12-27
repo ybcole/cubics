@@ -72,7 +72,7 @@ function targetId(operation: WorkspaceOperation): string | null {
   return null;
 }
 
-function validateOperation(operation: WorkspaceOperation): void {
+export function validateWorkspaceOperation(operation: WorkspaceOperation): void {
   if (!operation || typeof operation !== "object") throw new TypeError("Operation payload required");
   if (operation.type === "widget.create") {
     assertId(operation.widget?.id, "widget.id");
@@ -115,7 +115,7 @@ export function createOutbox({ workspaceId, now = Date.now, createId }: OutboxOp
   const entries: OutboxEntry[] = [];
 
   function enqueue(payload: WorkspaceOperation, baseRevision: number): OutboxEntry {
-    validateOperation(payload);
+    validateWorkspaceOperation(payload);
     assertRevision(baseRevision);
     const entry: OutboxEntry = {
       protocolVersion: CUBICS_API_VERSION,
@@ -220,7 +220,7 @@ export function reconcileOutbox(input: ReconcileInput): ReconcileResult {
       throw new TypeError("Invalid outbox entry");
     }
     if (source.workspaceId !== input.workspaceId) throw new TypeError("Outbox workspace mismatch");
-    validateOperation(source.payload);
+    validateWorkspaceOperation(source.payload);
     if (source.status !== "pending" && source.status !== "failed") continue;
     const entry: OutboxEntry = { ...source, payload: source.payload };
     if (seenCommitIds.has(entry.operationId) || acknowledgedIds.has(entry.operationId)) {

@@ -8,6 +8,7 @@ const { createHash } = require("node:crypto");
 const { scopeDigest } = require("./personal-navigation-vault.cjs");
 const { createRecoveryBundle, openRecoveryBundle } = require("./personal-navigation-recovery.cjs");
 const { getOrCreateBrowserDeviceId, browserProfileDescriptor } = require("./browser-profile.cjs");
+const { createBrowserSessionManager } = require("./browser-session-manager.cjs");
 const { PersonalNavigationVault, protectedVaultAvailable } = require("./personal-navigation-vault.cjs");
 const {
   AiConnectionStore, chatOnce, discoverModels, parseImageInput, providerCatalog,
@@ -44,6 +45,10 @@ let mainWindow = null;
 let appOrigin = null;
 const approvedGuestIds = new Set();
 const issuedGuestPartitions = new Set();
+// M06.01/ADR-0002: main-owned lifecycle records; React is still the temporary
+// guest presenter until the WebContentsView migration (M07) completes.
+const browserSessions = createBrowserSessionManager();
+const guestSessionBindings = new Map();
 // In-memory address-bar history per guest tab. Never written to disk and
 // scoped to the owning Cubics window.
 const guestHistory = new Map();
@@ -202,6 +207,76 @@ function isIssuedGuestSession(contents) {
 }
 
 
+// Keep the main-owned session record in sync with native guest events. The
+// renderer only presents the guest; it never supplies lifecycle truth.
+function bindBrowserSessionGuest(guest, tabId, generation, webContentsId) {
+  const binding = { tabId, generation, webContentsId };
+  guestSessionBindings.set(webContentsId, binding);
+  const sync = (patch = {}) => {
+    const current = guestSessionBindings.get(webContentsId);
+    if (!current || current.generation !== binding.generation || guest.isDestroyed()) return null;
+    let canGoBack, canGoForward;
+    try {
+      if (guest.navigationHistory) {
+        canGoBack = guest.navigationHistory.canGoBack();
+        canGoForward = guest.navigationHistory.canGoForward();
+      }
+    } catch {}
+    const result = browserSessions.recordFromNative(tabId, {
+      generation: current.generation, webContentsId,
+      url: guest.getURL(), title: guest.getTitle(), loading: guest.isLoading(),
+      ...(canGoBack === undefined ? {} : { canGoBack }),
+      ...(canGoForward === undefined ? {} : { canGoForward }),
+      ...patch,
+    });
+    return result.ok ? result.session : null;
+  };
+  const syncNavigation = () => { sync(); };
+  const onFocus = () => {
+    const current = guestSessionBindings.get(webContentsId);
+    if (!current || current.generation !== binding.generation) return;
+    const active = browserSessions.markActive(tabId, current.generation);
+    if (!active.ok && active.error === "stale-generation") guestSessionBindings.delete(webContentsId);
+  };
+  const onCrash = (_event, details) => {
+    const current = guestSessionBindings.get(webContentsId);
+    if (!current) return;
+    const crashed = browserSessions.crash(tabId, {
+      generation: current.generation, reason: details?.reason || "render-process-gone",
+    });
+    if (crashed.ok) current.generation = crashed.session.generation;
+    else if (crashed.error === "stale-generation") guestSessionBindings.delete(webContentsId);
+  };
+  guest.on("did-start-loading", syncNavigation);
+  guest.on("did-stop-loading", syncNavigation);
+  guest.on("did-navigate", syncNavigation);
+  guest.on("did-navigate-in-page", syncNavigation);
+  guest.on("page-title-updated", syncNavigation);
+  guest.on("media-started-playing", () => { sync({ audio: true }); });
+  guest.on("media-paused", () => { sync({ audio: false }); });
+  guest.on("focus", onFocus);
+  guest.on("render-process-gone", onCrash);
+  guest.once("destroyed", () => {
+    const current = guestSessionBindings.get(webContentsId);
+    guestSessionBindings.delete(webContentsId);
+    if (!current) return;
+    const session = browserSessions.get(tabId);
+    if (session && session.state !== "closed" && session.state !== "crashed") {
+      browserSessions.crash(tabId, { generation: current.generation, reason: "webcontents-destroyed" });
+    }
+  });
+  sync();
+}
+
+function closeAllBrowserSessions() {
+  guestSessionBindings.clear();
+  for (const session of browserSessions.list({ includeClosed: true })) {
+    if (session.state === "closed") continue;
+    const current = browserSessions.get(session.tabId);
+    if (current) browserSessions.destroy(session.tabId, current.generation);
+  }
+}
+
 // Destroy any old account's live guests before allowing a different account.
 // Do not delete their Chromium partitions: saved sign-ins must survive switches.
 function revokeBrowserAccount() {
@@ -213,6 +288,7 @@ function revokeBrowserAccount() {
   }
   approvedGuestIds.clear();
   issuedGuestPartitions.clear();
+  closeAllBrowserSessions();
   // A backup from a previous login must not authorize cloud cleanup later.
   verifiedBackupProofs.clear();
   verifiedAccountId = null;
@@ -700,6 +776,89 @@ ipcMain.handle("cubics:get-browser-partition", (event, kind, widgetId, expectedU
     return partition;
   };
   return serializeBrowserTask(issue);
+});
+
+ipcMain.handle("cubics:close-browser-session", (event, tabId, expectedUserId) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  return serializeBrowserTask(async () => {
+    if (typeof tabId !== "string" || tabId.length > 128 ||
+        typeof expectedUserId !== "string" || expectedUserId.length > 128) {
+      throw new Error("Invalid browser session close request");
+    }
+    const userId = expectedUserId === LOCAL_GUEST_ID
+      ? LOCAL_GUEST_ID : await verifyBrowserAccount(expectedUserId);
+    const session = browserSessions.get(tabId);
+    if (!session) return { closed: false };
+    if (session.ownerId !== userId) throw new Error("Browser session belongs to another account");
+    const destroyed = browserSessions.destroy(tabId, session.generation);
+    for (const [id, binding] of [...guestSessionBindings]) {
+      if (binding.tabId !== tabId) continue;
+      guestSessionBindings.delete(id);
+      const guest = webContents.fromId(id);
+      if (guest && !guest.isDestroyed()) guest.destroy();
+    }
+    return { closed: destroyed.ok };
+  });
+});
+
+ipcMain.handle("cubics:register-browser-session", (event, kind, widgetId, roomId, expectedUserId, webContentsId) => {
+  if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  return serializeBrowserTask(async () => {
+    if (!["personal", "tab", "shared"].includes(kind) ||
+        typeof widgetId !== "string" || widgetId.length > 128 ||
+        typeof roomId !== "string" || roomId.length > 128 ||
+        typeof expectedUserId !== "string" || expectedUserId.length > 128 ||
+        !Number.isSafeInteger(webContentsId) || webContentsId <= 0) {
+      throw new Error("Invalid browser session registration");
+    }
+    const userId = expectedUserId === LOCAL_GUEST_ID
+      ? LOCAL_GUEST_ID : await verifyBrowserAccount(expectedUserId);
+    const partition = partitionForVerifiedAccount(userId, kind, kind === "personal" ? null : widgetId);
+    if (!issuedGuestPartitions.has(partition)) throw new Error("Browser session partition not issued");
+    const guest = webContents.fromId(webContentsId);
+    if (!guest || guest.isDestroyed() || guest.getType() !== "webview" ||
+        !approvedGuestIds.has(guest.id) || !isIssuedGuestSession(guest) ||
+        guest.session !== session.fromPartition(partition) ||
+        guest.hostWebContents !== event.sender) {
+      throw new Error("Browser session guest does not belong to this renderer");
+    }
+    // Keep only safe, bounded metadata in main; native handles never cross IPC.
+    const profile = verifiedBrowserProfile(userId, kind, widgetId);
+    let existing = browserSessions.get(widgetId);
+    if (existing && existing.ownerId !== userId) throw new Error("Browser session belongs to another account");
+    if (existing && existing.roomId !== roomId) throw new Error("Browser session belongs to another workspace");
+    if (existing && existing.webContentsId && existing.webContentsId !== webContentsId) {
+      const previousGuestId = existing.webContentsId;
+      const detached = browserSessions.detach(widgetId, {
+        generation: existing.generation, webContentsId: previousGuestId,
+      });
+      if (detached.ok) {
+        existing = detached.session;
+        guestSessionBindings.delete(previousGuestId);
+      }
+    }
+    let session = existing;
+    if (!session || session.state === "closed") {
+      const created = browserSessions.create({
+        tabId: widgetId, roomId, ownerId: userId, profileId: profile.profileId,
+        kind, url: guest.getURL(),
+      });
+      if (!created.ok) throw new Error("Could not create browser session: " + created.error);
+      session = created.session;
+    }
+    let attached = browserSessions.attach(widgetId, { generation: session.generation, webContentsId });
+    if (!attached.ok && attached.error === "already-attached") {
+      const fresh = browserSessions.get(widgetId);
+      attached = { ok: true, session: fresh };
+    }
+    if (!attached.ok) throw new Error("Could not attach browser session: " + attached.error);
+    const active = browserSessions.markActive(widgetId, attached.session.generation);
+    const final = active.ok ? active.session : attached.session;
+    if (guestSessionBindings.get(webContentsId)?.generation !== final.generation) {
+      bindBrowserSessionGuest(guest, widgetId, final.generation, webContentsId);
+    }
+    return { tabId: widgetId, generation: final.generation, state: final.state, url: final.url };
+  });
 });
 
 ipcMain.handle("cubics:personal-vault-status", (event, expectedUserId) => {

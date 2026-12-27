@@ -71,3 +71,17 @@ export interface WorkspaceSnapshot {
   operations: WorkspaceOperation[];
   widgets: WidgetSummary[];
 }
+
+/** Durable operation log page for reconnect gap recovery (M13–M15). */
+export interface WorkspaceOperationLogEntry {
+  operationId: string;
+  revision: number;
+  payload: WorkspaceOperation;
+  createdAt: string;
+}
+export interface WorkspaceOperationLogPage {
+  workspaceId: string;
+  revision: number;
+  hasMore: boolean;
+  operations: WorkspaceOperationLogEntry[];
+}

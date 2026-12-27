@@ -145,3 +145,44 @@ test("M06.08 manager snapshots and stats are immutable and omit native objects",
   assert.doesNotMatch(JSON.stringify(manager.list()), /BrowserWindow|ipcMain|object Object/);
   assert.equal(typeof manager.get("tab-1").webContentsId, "number");
 });
+
+test("M06.01 main binds only approved host-owned guests to stable tab sessions", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const read = (p) => fs.readFileSync(path.resolve(__dirname, "../../", p), "utf8");
+  const main = read("electron/main.js");
+  const preload = read("electron/preload.js");
+  const streamed = read("src/components/StreamedTabView.tsx");
+  const personal = read("src/components/PersonalTabView.tsx");
+  assert.match(main, /ipcMain\.handle\("cubics:register-browser-session"/);
+  assert.match(main, /isTrustedRenderer\(event, mainWindow, appOrigin\)/);
+  assert.match(main, /approvedGuestIds\.has\(guest\.id\)/);
+  assert.match(main, /isIssuedGuestSession\(guest\)/);
+  assert.match(main, /guest\.session !== session\.fromPartition\(partition\)/);
+  assert.match(main, /guest\.hostWebContents !== event\.sender/);
+  assert.match(main, /browserSessions\.create\(/);
+  assert.match(main, /browserSessions\.attach\(/);
+  assert.match(main, /browserSessions\.recordFromNative\(/);
+  assert.match(main, /browserSessions\.crash\(/);
+  assert.match(main, /closeAllBrowserSessions\(\)/);
+  assert.match(preload, /registerBrowserSession\(kind, widgetId, roomId, expectedUserId, webContentsId\)/);
+  assert.match(streamed, /registerBrowserSession\("tab", widget\.id, widget\.roomId, currentUserId, guestId\)/);
+  assert.match(personal, /registerBrowserSession\("personal", widget\.id, widget\.roomId, userId, guestId\)/);
+  const inventory = JSON.parse(read("docs/security/runtime-inventory.json"));
+  const entry = inventory.ipc.find((item) => item.event === "cubics:register-browser-session");
+  assert.ok(entry && entry.permission.length > 30);
+});
+
+test("M06.07 explicit tab delete closes the owned session and guest", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const read = (p) => fs.readFileSync(path.resolve(__dirname, "../../", p), "utf8");
+  const main = read("electron/main.js");
+  const preload = read("electron/preload.js");
+  const page = read("src/components/SpaceCanvasPage.tsx");
+  assert.match(main, /ipcMain\.handle\("cubics:close-browser-session"/);
+  assert.match(main, /browserSessions\.destroy\(tabId, session\.generation\)/);
+  assert.match(main, /binding\.tabId !== tabId/);
+  assert.match(preload, /closeBrowserSession\(tabId, expectedUserId\)/);
+  assert.match(page, /window\.cubics\?\.closeBrowserSession\?\.\(id, clerkUserId\)/);
+  const inventory = JSON.parse(read("docs/security/runtime-inventory.json"));
+  assert.ok(inventory.ipc.some((item) => item.event === "cubics:close-browser-session"));
+});

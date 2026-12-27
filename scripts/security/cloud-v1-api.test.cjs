@@ -27,6 +27,12 @@ test("v1 compatibility exposes no fake room revision or private tab URL", () => 
   assert.doesNotMatch(w, /url\.origin \+ url\.pathname/);
   assert.doesNotMatch(w, /return v1Json\(widgets\)/);
 });
+test("M15 cloud client supports bounded operation-log pagination", () => {
+  const source = read("src/lib/cloud/client.ts");
+  assert.match(source, /listOperations: \(id: string, since = 0/);
+  assert.match(source, /\/operations\?since=/);
+  assert.match(read("src/lib/cloud/contracts.ts"), /WorkspaceOperationLogPage/);
+});
 test("cloud bearer tokens never travel over production HTTP", () => {
   const source = read("src/lib/cloud/client.ts");
   assert.match(source, /process\.env\.NODE_ENV !== "production"/);

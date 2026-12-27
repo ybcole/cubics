@@ -332,6 +332,7 @@ function StreamedTabView({
   onActivate,
 }: StreamedTabViewProps) {
   const webviewRef = useRef<WebviewElement | null>(null);
+  const registeredGuestRef = useRef(0);
   const stageRef = useRef<HTMLDivElement>(null);
   const [guestBox, setGuestBox] = useState<{ width: number; height: number } | null>(null);
   const { partition: browserPartition, generation: browserGeneration } =
@@ -437,7 +438,17 @@ function StreamedTabView({
         setHistory({ back: wv.canGoBack(), forward: wv.canGoForward() });
       } catch { setHistory({ back: false, forward: false }); }
     };
-    const onReady = () => { setReady(true); updateHistory(); };
+    const registerSession = () => {
+      if (!isElectron || !window.cubics?.registerBrowserSession || !currentUserId) return;
+      let guestId = 0;
+      try { guestId = wv.getWebContentsId(); } catch { guestId = 0; }
+      if (!Number.isSafeInteger(guestId) || guestId <= 0 || registeredGuestRef.current === guestId) return;
+      registeredGuestRef.current = guestId;
+      // M06.01: report the native guest so main owns tab lifecycle state.
+      window.cubics.registerBrowserSession("tab", widget.id, widget.roomId, currentUserId, guestId)
+        .catch(() => { registeredGuestRef.current = 0; });
+    };
+    const onReady = () => { setReady(true); updateHistory(); registerSession(); };
     const onNavigate = (event: Event) => {
       const value = (event as Event & { url?: string }).url || wv.getURL();
       if (value && value !== "about:blank") {
@@ -459,7 +470,7 @@ function StreamedTabView({
       wv.removeEventListener("did-navigate", onNavigate);
       wv.removeEventListener("did-navigate-in-page", onNavigate);
     };
-  }, [started, startUrl]);
+  }, [started, startUrl, currentUserId, widget.id, widget.roomId]);
 
   // host: only capture/encode while someone is actually watching
   useEffect(() => {

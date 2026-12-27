@@ -27,6 +27,8 @@ declare global {
       notifyBrowserAuthChange: (previousUserId: string, nextUserId: string | null) => Promise<{ revoked: boolean }>;
       onBrowserAccountRevoked: (callback: (detail: { userId: string }) => void) => () => void;
       getBrowserPartition: (kind: "personal" | "tab" | "shared", widgetId: string | null, expectedUserId: string) => Promise<string>;
+      registerBrowserSession: (kind: "personal" | "tab" | "shared", widgetId: string, roomId: string, expectedUserId: string, webContentsId: number) => Promise<{ tabId: string; generation: number; state: string; url: string }>;
+      closeBrowserSession: (tabId: string, expectedUserId: string) => Promise<{ closed: boolean }>;
       personalVaultStatus: (expectedUserId: string) => Promise<{ available: boolean }>;
       readPersonalNavigation: (roomId: string, widgetId: string, expectedUserId: string) => Promise<{ url: string; imported: boolean }>;
       writePersonalNavigation: (roomId: string, widgetId: string, expectedUserId: string, url: string) => Promise<{ saved: boolean }>;

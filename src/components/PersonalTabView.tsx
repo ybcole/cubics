@@ -16,6 +16,7 @@ interface WebviewElement extends HTMLElement {
   reload(): void;
   loadURL(url: string): Promise<void>;
   getURL(): string;
+  getWebContentsId(): number;
   isLoading?(): boolean;
 }
 
@@ -35,6 +36,7 @@ interface PersonalTabViewProps {
 
 function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = false, isDragging = false, onGoLive, inactive = false, onActivate }: PersonalTabViewProps) {
   const frameRef = useRef<WebviewElement | null>(null);
+  const registeredGuestRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   // The guest must be told its new pixel size whenever the card changes size
@@ -139,7 +141,17 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
         setHistory({ back: frame.canGoBack(), forward: frame.canGoForward() });
       } catch { setHistory({ back: false, forward: false }); }
     };
-    const onReady = () => { setReady(true); updateHistory(); };
+    const registerSession = () => {
+      if (!isElectron || !window.cubics?.registerBrowserSession || !userId) return;
+      let guestId = 0;
+      try { guestId = frame.getWebContentsId(); } catch { guestId = 0; }
+      if (!Number.isSafeInteger(guestId) || guestId <= 0 || registeredGuestRef.current === guestId) return;
+      registeredGuestRef.current = guestId;
+      // M06.01: report the native guest so main owns tab lifecycle state.
+      window.cubics.registerBrowserSession("personal", widget.id, widget.roomId, userId, guestId)
+        .catch(() => { registeredGuestRef.current = 0; });
+    };
+    const onReady = () => { setReady(true); updateHistory(); registerSession(); };
     const onNavigate = (event: Event) => {
       const next = (event as Event & { url?: string }).url || frame.getURL();
       updateHistory();

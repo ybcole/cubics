@@ -26,7 +26,9 @@ The current workspace path still uses optimistic API writes plus Socket.IO broad
 
 ## Implementation
 - Pure contract and tests: [`src/lib/sync/revision-outbox.ts`](../../src/lib/sync/revision-outbox.ts), [`scripts/security/revision-outbox.test.cjs`](../../scripts/security/revision-outbox.test.cjs).
-- **Not yet wired:** Prisma revision columns/operation log, hosted `/v1/workspaces/:id/operations` server implementation, IndexedDB/SQLite persistence and SpaceCanvasPage integration remain open. Legacy unversioned Socket.IO writes remain the active path.
+- Server contract added 2026-12-27: [`POST/GET /v1/workspaces/:id/operations`](../../src/app/v1/workspaces/[id]/operations/route.ts) with role checks, idempotent operation IDs, `baseRevision` CAS, transactional widget/room updates and ordered log recovery; additive Prisma model + unapplied SQL migration `20261227090000_cubics_room_operations.sql`; snapshot reports the room revision. See `revision-operations-api.test.cjs`.
+- Client durable outbox added 2026-12-27: IndexedDB adapter with version/corruption quarantine ([`outbox-store.ts`](../../src/lib/sync/outbox-store.ts)), replay engine with snapshot/commit reconciliation, conflict persistence/resolution and bounded retry ([`outbox-engine.ts`](../../src/lib/sync/outbox-engine.ts)), covered by `outbox-engine.test.cjs`; cloud client can fetch the bounded operation log.
+- **Not yet wired:** the prepared migration has not been applied; SpaceCanvasPage still uses legacy socket/API writes and does not yet hydrate/replay the outbox engine, so the hosted flag remains off. Legacy unversioned writes remain active until staged server verification and rollback readiness.
 
 ## Considered alternatives
 - Last-writer-wins on every geometry update (rejected: silent lost edits).

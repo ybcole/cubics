@@ -4,8 +4,9 @@ import { v1Error, v1Json } from "@/lib/cloud/server-response";
 import { redactWidgetForViewer } from "@/lib/security/widget-privacy.cjs";
 export const dynamic = "force-dynamic";
 
-/** M02 read-only compatibility snapshot. M13 adds real ordered operations
- * and a monotonic revision. Do not claim safe write replay before then. */
+/** M13/M15 revisioned snapshot. The additive revision column is backfilled by
+ * supabase/migrations/20261227090000_cubics_room_operations.sql; legacy routes
+ * remain active until the operation API is deployed and verified on staging. */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!id || id.length > 128) return v1Error("INVALID_REQUEST", "Invalid workspace", 400);
@@ -16,14 +17,14 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     const widgets = await prisma.widget.findMany({
       where: { roomId: id },
       select: { id:true, title:true, type:true, x:true, y:true, w:true, h:true,
-        createdBy:true },
+        zIndex:true, version:true, createdBy:true },
       orderBy: { createdAt: "asc" },
       take: 500,
     });
     return v1Json({
       workspaceId: id,
-      revision: null,
-      synchronization: "legacy-unversioned",
+      revision: room.revision,
+      synchronization: "revisioned",
       operations: [],
       widgets: widgets.map(widget => {
         const visible = redactWidgetForViewer(widget, userId);
@@ -33,8 +34,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         kind: widget.type === "live-tab" ? "live" :
           widget.type === "live-tab" ? "streaming" : "personal",
         title: visible.title,
-        geometry: { x:widget.x, y:widget.y, width:widget.w, height:widget.h, zIndex:0 },
-        version: null,
+        geometry: { x:widget.x, y:widget.y, width:widget.w, height:widget.h, zIndex:widget.zIndex },
+        version: widget.version,
         };
       }),
     });

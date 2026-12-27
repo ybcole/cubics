@@ -119,6 +119,24 @@ const bridge = Object.freeze({
       return Promise.reject(new TypeError("Invalid Personal scope"));
     return ipcRenderer.invoke("cubics:personal-vault-scrub-cloud", roomId, widgetId, expectedUserId);
   },
+  closeBrowserSession(tabId, expectedUserId) {
+    if (typeof tabId !== "string" || !tabId || tabId.length > 128 ||
+        typeof expectedUserId !== "string" || expectedUserId.length > 128) {
+      return Promise.reject(new TypeError("Invalid browser session"));
+    }
+    return ipcRenderer.invoke("cubics:close-browser-session", tabId, expectedUserId);
+  },
+  registerBrowserSession(kind, widgetId, roomId, expectedUserId, webContentsId) {
+    if (!["personal", "tab", "shared"].includes(kind) ||
+        typeof widgetId !== "string" || widgetId.length > 128 ||
+        typeof roomId !== "string" || roomId.length > 128 ||
+        typeof expectedUserId !== "string" || expectedUserId.length > 128 ||
+        (kind !== "personal" && !widgetId) ||
+        !Number.isSafeInteger(webContentsId) || webContentsId <= 0) {
+      return Promise.reject(new TypeError("Invalid browser session"));
+    }
+    return ipcRenderer.invoke("cubics:register-browser-session", kind, widgetId, roomId, expectedUserId, webContentsId);
+  },
   getBrowserProfileInfo(kind, widgetId, expectedUserId) {
     if (!["personal", "tab", "shared"].includes(kind) ||
         typeof expectedUserId !== "string" || expectedUserId.length > 128 ||

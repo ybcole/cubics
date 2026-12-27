@@ -99,6 +99,13 @@
       "access": "Authenticated user; own avatar only"
     },
     {
+      "file": "src/app/api/users/export/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "access": "Authenticated Clerk user only; exports own profile, membership spaces and AI chat text; excludes cookies, Personal URLs, provider keys and secrets"
+    },
+    {
       "file": "src/app/api/users/profile/route.ts",
       "methods": [
         "GET",
@@ -135,11 +142,19 @@
       "access": "Authenticated room owner/member read; non-member receives 404"
     },
     {
+      "file": "src/app/v1/workspaces/[id]/operations/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "access": "Authenticated room owner/member; role-checked transactional operations with idempotent operationId, baseRevision CAS, bounded payload validation and ordered revision log; legacy routes remain active until staged rollout"
+    },
+    {
       "file": "src/app/v1/workspaces/[id]/snapshot/route.ts",
       "methods": [
         "GET"
       ],
-      "access": "Authenticated legacy read-only geometry snapshot; no durable revision or write replay"
+      "access": "Authenticated read-only revisioned geometry snapshot; online operation replay uses the ordered log"
     },
     {
       "file": "src/app/v1/workspaces/[id]/widgets/route.ts",
@@ -382,6 +397,16 @@
       "event": "cubics:get-browser-profile-info",
       "permission": "Top-level renderer and live Clerk account verified by main; previously authorized partition only",
       "current": "Opaque device-local stable profile descriptor, not cloud state or raw cookies"
+    },
+    {
+      "event": "cubics:close-browser-session",
+      "permission": "Top-level trusted renderer only; verified Clerk or device-local account matching the session owner; bounded tab ID only; destroys only that owned native guest",
+      "current": "Closes the main-process BrowserSessionManager record and its bound guest when a tab is explicitly deleted"
+    },
+    {
+      "event": "cubics:register-browser-session",
+      "permission": "Top-level trusted renderer only; verified Clerk or device-local account, issued partition, approved guest session owned by the calling renderer; bounded IDs only; no native objects cross IPC",
+      "current": "Binds an existing webview guest to the main-process BrowserSessionManager lifecycle record; React remains the temporary presenter until M06/M07 migration completes"
     },
     {
       "event": "cubics:get-screenshots-sources",

@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useClerk, useUser } from "@clerk/nextjs";
-import { Download, Eraser, LogOut, ShieldCheck, Trash2 } from "lucide-react";
+import { Download, Eraser, FileJson, LogOut, ShieldCheck, Trash2 } from "lucide-react";
 
-type Busy = "" | "clear" | "export" | "ai" | "signout";
+type Busy = "" | "clear" | "export" | "account" | "ai" | "signout";
 
 export function PrivacySettings() {
   const { user } = useUser();
@@ -15,10 +15,63 @@ export function PrivacySettings() {
   const [aiCount, setAiCount] = useState<number | null>(null);
   const [confirmAi, setConfirmAi] = useState(false);
   const [desktop, setDesktop] = useState(false);
+  const [liveTabs, setLiveTabs] = useState<Array<{ id: string; title: string; space: string }>>([]);
+  const [liveBusy, setLiveBusy] = useState("");
 
   useEffect(() => {
     setDesktop(Boolean(window.cubics?.isElectron));
   }, []);
+
+  useEffect(() => {
+    if (!user?.id || !desktop) { setLiveTabs([]); return; }
+    let cancelled = false;
+    (async () => {
+      try {
+        const spacesRes = await fetch("/api/spaces", { cache: "no-store", signal: AbortSignal.timeout(8000) });
+        if (!spacesRes.ok) return;
+        const spaces = await spacesRes.json();
+        const list = Array.isArray(spaces) ? spaces.slice(0, 20) : [];
+        const groups = await Promise.all(list.map(async (space: { id: string; name?: string }) => {
+          const res = await fetch(`/api/spaces/${encodeURIComponent(space.id)}/widgets`, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+          if (!res.ok) return [];
+          const widgets = await res.json();
+          return (Array.isArray(widgets) ? widgets : [])
+            .filter((widget: { type?: string; id?: string }) => widget.type === "live-tab" && typeof widget.id === "string")
+            .map((widget: { id: string; title?: string }) => ({
+              id: widget.id, title: widget.title || "Live tab", space: space.name || "Space",
+            }));
+        }));
+        if (!cancelled) setLiveTabs(groups.flat().slice(0, 50));
+      } catch { /* list is optional */ }
+    })();
+    return () => { cancelled = true; };
+  }, [user?.id, desktop]);
+
+  const bridgeReady = desktop && Boolean(window.cubics);
+
+  const clearLiveTabData = useCallback(async (tabId: string) => {
+    if (!bridgeReady || !window.cubics || !user?.id) return;
+    setLiveBusy(`clear:${tabId}`); setNotice(""); setError("");
+    try {
+      await window.cubics.getBrowserPartition("tab", tabId, user.id);
+      const result = await window.cubics.clearBrowserData("tab", tabId, user.id);
+      if (result.cleared) setNotice("Live tab browsing data cleared for this tab only.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not clear this Live tab's data.");
+    } finally { setLiveBusy(""); }
+  }, [bridgeReady, user?.id]);
+
+  const exportLiveProfile = useCallback(async (tabId: string) => {
+    if (!bridgeReady || !window.cubics || !user?.id) return;
+    setLiveBusy(`export:${tabId}`); setNotice(""); setError("");
+    try {
+      await window.cubics.getBrowserPartition("tab", tabId, user.id);
+      const result = await window.cubics.exportBrowserProfileInfo("tab", tabId, user.id);
+      if (result.exported) setNotice("Live tab profile information exported. No browsing data or credentials are included.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not export this Live tab's profile information.");
+    } finally { setLiveBusy(""); }
+  }, [bridgeReady, user?.id]);
 
   useEffect(() => {
     if (!user?.id || !desktop) { setAiCount(null); return; }
@@ -29,8 +82,6 @@ export function PrivacySettings() {
       .catch(() => { if (!cancelled) setAiCount(null); });
     return () => { cancelled = true; };
   }, [user?.id, desktop]);
-
-  const bridgeReady = desktop && Boolean(window.cubics);
 
   const clearHomeData = useCallback(async () => {
     if (!bridgeReady || !window.cubics) return;
@@ -56,6 +107,28 @@ export function PrivacySettings() {
       setError(err instanceof Error ? err.message : "Could not export profile information.");
     } finally { setBusy(""); }
   }, [bridgeReady]);
+
+  const exportAccount = useCallback(async () => {
+    if (!user?.id) return;
+    setBusy("account"); setNotice(""); setError("");
+    try {
+      const res = await fetch("/api/users/export", { cache: "no-store" });
+      if (!res.ok) throw new Error("Could not export account data.");
+      const data = await res.json();
+      const blob = new Blob([JSON.stringify(data, null, 2) + "\n"], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "cubics-account-export.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice("Account export downloaded. It contains no browser data, credentials, or provider keys.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not export account data.");
+    } finally { setBusy(""); }
+  }, [user?.id]);
 
   const deleteAiHistory = useCallback(async () => {
     if (!user?.id) return;
@@ -126,6 +199,58 @@ export function PrivacySettings() {
             </div>
           </div>
         </section>
+
+        {liveTabs.length > 0 && (
+          <section className="settings-field" aria-labelledby="privacy-live-title">
+            <div className="flex items-start gap-3">
+              <span className="settings-placeholder-icon" aria-hidden="true"><ShieldCheck /></span>
+              <div className="min-w-0 flex-1">
+                <h3 id="privacy-live-title" className="text-body font-medium text-fg">Live tab profiles</h3>
+                <p className="text-small text-fg-muted mt-1">
+                  Each streaming tab has its own device-local browser profile. Clearing one signs out its websites and removes its local site data without affecting other tabs.
+                </p>
+                <div className="settings-live-list">
+                  {liveTabs.map((tab) => (
+                    <div key={tab.id} className="settings-live-row">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-small text-fg">{tab.title}</span>
+                        <span className="block truncate text-caption text-fg-subtle">{tab.space}</span>
+                      </span>
+                      <button type="button" className="btn btn-secondary" disabled={!bridgeReady || liveBusy !== ""}
+                        onClick={() => { void clearLiveTabData(tab.id); }}>
+                        {liveBusy === `clear:${tab.id}` ? "Clearing…" : "Clear data"}
+                      </button>
+                      <button type="button" className="btn btn-secondary" disabled={!bridgeReady || liveBusy !== ""}
+                        onClick={() => { void exportLiveProfile(tab.id); }}>
+                        {liveBusy === `export:${tab.id}` ? "Exporting…" : "Export info"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {user?.id && (
+          <section className="settings-field" aria-labelledby="privacy-export-title">
+            <div className="flex items-start gap-3">
+              <span className="settings-placeholder-icon" aria-hidden="true"><FileJson /></span>
+              <div className="min-w-0">
+                <h3 id="privacy-export-title" className="text-body font-medium text-fg">Your account data</h3>
+                <p className="text-small text-fg-muted mt-1">
+                  Download a JSON copy of your profile, spaces, and AI chat text. Browser cookies, Personal destinations, and provider keys are never exported.
+                </p>
+                <div className="settings-privacy-actions">
+                  <button type="button" className="btn btn-secondary" disabled={busy !== ""} onClick={() => { void exportAccount(); }}>
+                    <FileJson className="w-4 h-4" aria-hidden="true" />
+                    {busy === "account" ? "Exporting…" : "Export account data"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
 
         <section className="settings-field" aria-labelledby="privacy-ai-title">
           <div className="flex items-start gap-3">

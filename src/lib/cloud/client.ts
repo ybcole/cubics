@@ -1,5 +1,5 @@
 import { CUBICS_API_VERSION } from "./contracts";
-import type { ApiPage, OperationEnvelope, WidgetSummary, WorkspaceOperation, WorkspaceSummary, WorkspaceMemberSummary, WorkspaceSnapshot } from "./contracts";
+import type { ApiPage, OperationEnvelope, WidgetSummary, WorkspaceOperation, WorkspaceOperationLogPage, WorkspaceSummary, WorkspaceMemberSummary, WorkspaceSnapshot } from "./contracts";
 
 export class CubicsCloudError extends Error {
   constructor(
@@ -41,7 +41,8 @@ export function createCubicsCloudClient({ apiOrigin, getSessionToken, fetchImpl 
   const origin = validateCloudApiOrigin(apiOrigin);
   async function request<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, payload?: unknown, signal?: AbortSignal): Promise<T> {
     // Callers may only select paths under the versioned API namespace.
-    if (!path.startsWith("/v1/") || path.includes("..") || /[?#]/.test(path)) {
+    if (!path.startsWith("/v1/") || path.includes("..") || path.includes("#") ||
+        (path.includes("?") && !/^\/v1\/[^?]+\?since=\d{1,12}$/.test(path))) {
       throw new Error("Invalid Cubics API path");
     }
     const token = await getSessionToken();
@@ -77,6 +78,8 @@ export function createCubicsCloudClient({ apiOrigin, getSessionToken, fetchImpl 
       request<ApiPage<WorkspaceMemberSummary>>("GET", `/v1/workspaces/${encodeURIComponent(id)}/members`, undefined, signal),
     getSnapshot: (id: string, signal?: AbortSignal) =>
       request<WorkspaceSnapshot>("GET", `/v1/workspaces/${encodeURIComponent(id)}/snapshot`, undefined, signal),
+    listOperations: (id: string, since = 0, signal?: AbortSignal) =>
+      request<WorkspaceOperationLogPage>("GET", `/v1/workspaces/${encodeURIComponent(id)}/operations?since=${encodeURIComponent(String(since))}`, undefined, signal),
     submitOperation: (id: string, operation: OperationEnvelope<WorkspaceOperation>, signal?: AbortSignal) =>
       request<{ revision: number; operationId: string }>(
         "POST", `/v1/workspaces/${encodeURIComponent(id)}/operations`, operation, signal,

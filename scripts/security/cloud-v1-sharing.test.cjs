@@ -12,12 +12,13 @@ test("member-sharing API does not expose emails or arbitrary profile data",()=>{
   assert.match(source,/displayName/);
   assert.doesNotMatch(source,/email:\s*member/);
 });
-test("read-only legacy sync never claims durable revisions",()=>{
+test("M13 snapshot exposes the revisioned contract and keeps viewer redaction",()=>{
   const source=read("src/app/v1/workspaces/[id]/snapshot/route.ts");
-  assert.match(source,/revision:\s*null/);
-  assert.match(source,/legacy-unversioned/);
+  assert.match(source,/revision:\s*room\.revision/);
+  assert.match(source,/synchronization:\s*"revisioned"/);
   assert.match(source,/operations:\s*\[\]/);
   assert.match(source,/getRoomAccess/);
+  assert.match(source,/redactWidgetForViewer\(widget, userId\)/);
 });
 
 test("v1 workspace widget metadata is redacted by the same server policy",()=>{

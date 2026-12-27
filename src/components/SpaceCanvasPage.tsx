@@ -1728,6 +1728,9 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     setWidgets(prev => prev.filter(w => w.id !== id));
     setZOrder(prev => prev.filter(z => z !== id));
     setMaximizedId(prev => (prev === id ? null : prev));
+    if (clerkUserId) {
+      window.cubics?.closeBrowserSession?.(id, clerkUserId).catch(() => {});
+    }
     if (localMode) {
       deleteLocalWidget(roomId, id);
       return;
@@ -1737,7 +1740,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     }
     const sock = mainSocketRef.current || (window as any).__CUBICS_SOCKET__;
     sock?.emit("widget:delete", id);
-  }, [roomId, localMode]);
+  }, [roomId, localMode, clerkUserId]);
 
   // Personal and Live are the same tab: switching to Live recreates the same
   // box as a Live widget (which may host its page) and removes the private one.

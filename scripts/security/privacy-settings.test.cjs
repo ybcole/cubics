@@ -21,3 +21,23 @@ test("M05.06/M12.02 Privacy settings expose native browser-data clear/export and
   // No browser data is read or shown in the renderer.
   assert.doesNotMatch(privacy, /document\.cookie|localStorage|sessionStorage/);
 });
+
+test("M03.06 account export route is auth-scoped and excludes private browser/provider data", () => {
+  const route = read("src/app/api/users/export/route.ts");
+  assert.match(route, /await auth\(\)/);
+  assert.match(route, /where: \{ id: userId \}/);
+  assert.match(route, /where: \{ userId \}/);
+  assert.match(route, /No browser cookies, site storage, Personal destinations, provider keys, or secrets/);
+  assert.match(read("src/components/PrivacySettings.tsx"), /\/api\/users\/export/);
+  const inventory = JSON.parse(read("docs/security/runtime-inventory.json"));
+  assert.ok(inventory.apis.some((entry) => entry.file === "src/app/api/users/export/route.ts"));
+});
+
+test("M05.06 Privacy settings expose per-Live-tab clear/export without cross-tab data", () => {
+  const privacy = read("src/components/PrivacySettings.tsx");
+  assert.match(privacy, /getBrowserPartition\("tab", tabId, user\.id\)/);
+  assert.match(privacy, /clearBrowserData\("tab", tabId, user\.id\)/);
+  assert.match(privacy, /exportBrowserProfileInfo\("tab", tabId, user\.id\)/);
+  assert.match(privacy, /filter\(\(widget: \{ type\?: string; id\?: string \}\) => widget\.type === "live-tab"/);
+  assert.match(privacy, /settings-live-list/);
+});
