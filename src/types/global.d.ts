@@ -50,28 +50,28 @@ declare global {
       clearBrowserData: (kind: "personal" | "tab" | "shared", widgetId: string | null, expectedUserId: string) => Promise<{ cleared: boolean }>;
       onBrowserDataCleared: (callback: (detail: { kind: "personal" | "tab" | "shared"; userId: string; widgetId: string | null }) => void) => () => void;
       ai: {
-        providers: () => Promise<{ available: boolean; providers: import("./index").AiProviderPreset[] }>;
-        list: () => Promise<{ available: boolean; connections: import("./index").AiConnection[] }>;
-        add: (payload: Record<string, unknown>) => Promise<import("./index").AiConnectionResult>;
-        update: (id: string, payload: Record<string, unknown>) => Promise<import("./index").AiConnectionResult>;
-        remove: (id: string) => Promise<{ removed: boolean }>;
-        test: (id: string) => Promise<import("./index").AiTestResult & { connection?: import("./index").AiConnection }>;
-        models: (id: string) => Promise<{ models: import("./index").AiModelEntry[]; connection: import("./index").AiConnection }>;
-        setSelection: (id: string, selected: import("./index").AiModelEntry[]) => Promise<import("./index").AiConnection | null>;
-        addManualModel: (id: string, payload: { modelId: string; name?: string }) => Promise<import("./index").AiConnection | null>;
-        removeSelectedModel: (id: string, modelId: string) => Promise<import("./index").AiConnection | null>;
+        providers: (expectedUserId: string) => Promise<{ available: boolean; providers: import("./index").AiProviderPreset[] }>;
+        list: (expectedUserId: string) => Promise<{ available: boolean; connections: import("./index").AiConnection[] }>;
+        add: (payload: Record<string, unknown>, expectedUserId: string) => Promise<import("./index").AiConnectionResult>;
+        update: (id: string, payload: Record<string, unknown>, expectedUserId: string) => Promise<import("./index").AiConnectionResult>;
+        remove: (id: string, expectedUserId: string) => Promise<{ removed: boolean }>;
+        test: (id: string, expectedUserId: string) => Promise<import("./index").AiTestResult & { connection?: import("./index").AiConnection }>;
+        models: (id: string, expectedUserId: string) => Promise<{ models: import("./index").AiModelEntry[]; connection: import("./index").AiConnection }>;
+        setSelection: (id: string, selected: import("./index").AiModelEntry[], expectedUserId: string) => Promise<import("./index").AiConnection | null>;
+        addManualModel: (id: string, payload: { modelId: string; name?: string }, expectedUserId: string) => Promise<import("./index").AiConnection | null>;
+        removeSelectedModel: (id: string, modelId: string, expectedUserId: string) => Promise<import("./index").AiConnection | null>;
         chat: (payload: {
           connectionId: string;
           model: string;
           messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
           image?: { dataUrl: string };
-        }) => Promise<import("./index").AiChatReply>;
+        }, expectedUserId: string) => Promise<import("./index").AiChatReply>;
         chatStream: (payload: {
           connectionId: string;
           model: string;
           messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
           image?: { dataUrl: string };
-        }, onDelta: (text: string) => void) => Promise<import("./index").AiChatReply>;
+        }, onDelta: (text: string) => void, expectedUserId: string) => Promise<import("./index").AiChatReply>;
         cancelStream: () => Promise<{ cancelled: boolean }>;
       };
       getTabMediaSourceId: (webContentsId: number) => Promise<string>;

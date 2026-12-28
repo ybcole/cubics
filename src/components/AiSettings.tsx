@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useUser } from "@clerk/nextjs";
 import {
   Bot, Check, ChevronLeft, Cloud, Cpu, Globe, ListChecks, Plus, RefreshCw,
   Search, Server, Sparkles, Trash2, X,
@@ -46,6 +47,8 @@ function buildForm(preset: AiProviderPreset): FormState {
 }
 
 export function AiSettings() {
+  const { user } = useUser();
+  const userId = user?.id ?? "";
   const [providers, setProviders] = useState<AiProviderPreset[]>([]);
   const [connections, setConnections] = useState<AiConnection[]>([]);
   const [available, setAvailable] = useState(false);
@@ -72,6 +75,13 @@ export function AiSettings() {
   const [selectionBusy, setSelectionBusy] = useState(false);
 
   const load = useCallback(async () => {
+    if (!userId) {
+      setAvailable(false);
+      setBridge("ready");
+      setConnections([]);
+      setError("Sign in to manage model providers for your account.");
+      return;
+    }
     if (!window.cubics?.ai) {
       setAvailable(false);
       setBridge("missing");
@@ -80,8 +90,8 @@ export function AiSettings() {
     }
     try {
       const [providerResult, listResult] = await Promise.all([
-        window.cubics.ai.providers(),
-        window.cubics.ai.list(),
+        window.cubics.ai.providers(userId),
+        window.cubics.ai.list(userId),
       ]);
       setBridge("ready");
       setProviders((Array.isArray(providerResult.providers) ? providerResult.providers : []).map((item) => ({
@@ -106,7 +116,7 @@ export function AiSettings() {
       setBridge("missing");
       setError(err instanceof Error ? err.message : "The AI bridge is unavailable.");
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -207,7 +217,7 @@ export function AiSettings() {
     beginSelection(connection);
     setSelectionBusy(true);
     try {
-      const result = await window.cubics?.ai?.models(connection.id);
+      const result = await window.cubics?.ai?.models(connection.id, userId);
       if (result?.connection) {
         const connection = normalizeConnection(result.connection);
         setSelection(new Set(connection.selectedModels.map((model) => model.id)));
@@ -248,8 +258,8 @@ export function AiSettings() {
       };
       const wasEditing = !!editingId;
       const result = wasEditing
-        ? await window.cubics.ai.update(editingId!, payload)
-        : await window.cubics.ai.add(payload);
+        ? await window.cubics.ai.update(editingId!, payload, userId)
+        : await window.cubics.ai.add(payload, userId);
       setStatuses((current) => ({ ...current, [result.connection.id]: result.status }));
       await load();
       setForm(null);
@@ -278,7 +288,7 @@ export function AiSettings() {
     setError("");
     setNotice("");
     try {
-      const result = await window.cubics?.ai?.test(id);
+      const result = await window.cubics?.ai?.test(id, userId);
       if (!result) return;
       setStatuses((current) => ({ ...current, [id]: result.status }));
       if (result.status === "connected") setNotice(`Connected · ${result.models.length} models discovered`);
@@ -293,7 +303,7 @@ export function AiSettings() {
   const remove = async (id: string) => {
     if (!window.confirm("Remove this provider and its stored key?")) return;
     try {
-      await window.cubics?.ai?.remove(id);
+      await window.cubics?.ai?.remove(id, userId);
       if (selectionId === id) setSelectionId(null);
       await load();
       window.dispatchEvent(new Event("cubics:ai-keys-changed"));
@@ -308,7 +318,7 @@ export function AiSettings() {
     setNotice("");
     setSelectionBusy(true);
     try {
-      const result = await window.cubics?.ai?.models(selectionConnection.id);
+      const result = await window.cubics?.ai?.models(selectionConnection.id, userId);
       if (result?.connection) {
         const connection = normalizeConnection(result.connection);
         setSelection(new Set(connection.selectedModels.map((model) => model.id)));
@@ -342,7 +352,7 @@ export function AiSettings() {
           source: manual ? "manual" : "discovered",
         };
       });
-      const updated = await window.cubics.ai.setSelection(selectionConnection.id, entries);
+      const updated = await window.cubics.ai.setSelection(selectionConnection.id, entries, userId);
       if (updated) {
         setSelection(new Set(updated.selectedModels.map((model) => model.id)));
         setNotice(`${updated.selectedModels.length} models selected`);
@@ -368,7 +378,7 @@ export function AiSettings() {
       const updated = await window.cubics.ai.addManualModel(selectionConnection.id, {
         modelId: id,
         ...(manualName.trim() ? { name: manualName.trim() } : {}),
-      });
+      }, userId);
       if (updated) {
         setSelection(new Set(updated.selectedModels.map((model) => model.id)));
         setManualNames(Object.fromEntries(updated.selectedModels

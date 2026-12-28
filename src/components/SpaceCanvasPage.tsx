@@ -1195,9 +1195,9 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   };
 
   const refreshAiEntries = useCallback(async () => {
-    if (!window.cubics?.ai) { setAiChoices([]); setAiTarget(""); return; }
+    if (!window.cubics?.ai || !clerkUserId) { setAiChoices([]); setAiTarget(""); return; }
     try {
-      const result = await window.cubics.ai.list();
+      const result = await window.cubics.ai.list(clerkUserId);
       const rawConnections = Array.isArray(result.connections)
         ? result.connections
         : Array.isArray((result as unknown as { entries?: unknown[] }).entries)
@@ -1215,7 +1215,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         ? current
         : (choices[0] ? `${choices[0].connectionId}::${choices[0].model}` : ""));
     } catch { /* keep the last known list */ }
-  }, []);
+  }, [clerkUserId]);
 
   useEffect(() => {
     if (localMode || isHome) return;
@@ -1440,6 +1440,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                 ? { ...message, content: text } : message));
             });
           },
+          clerkUserId || "",
         );
         if (deltaFrame !== null) {
           cancelAnimationFrame(deltaFrame);
@@ -1461,7 +1462,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         const reply = await window.cubics.ai.chat({
           connectionId: target.connectionId, model: target.model, messages: providerMessages,
           ...(image ? { image } : {}),
-        });
+        }, clerkUserId || "");
         if (reply.ok && reply.content) {
           assistantText = reply.content;
           setAiMessages((prev) => [...prev, {

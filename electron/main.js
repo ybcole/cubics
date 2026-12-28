@@ -96,7 +96,7 @@ let verifiedAccountId = null;
 let browserIdentityQueue = Promise.resolve();
 let cachedDeviceMarker = null;
 let personalVault = null;
-let aiKeyStore = null;
+const aiKeyStores = new Map();
 // A cloud copy can only be removed after the owner's backup was exported,
 // decrypted again from the saved file, and the local URL has not changed.
 // Proof lives in RAM; restart/new navigation requires another verified backup.
@@ -119,9 +119,22 @@ async function readSafeRecoveryFile(filePath) {
     return await file.readFile();
   } finally { await file.close(); }
 }
-function getAiKeyStore() {
-  if (!aiKeyStore) aiKeyStore = new AiConnectionStore(app.getPath("userData"), safeStorage);
-  return aiKeyStore;
+function getAiKeyStore(userId) {
+  if (typeof userId !== "string" || !/^[a-zA-Z0-9_-]{3,128}$/.test(userId)) {
+    throw new Error("AI account is not signed in");
+  }
+  let store = aiKeyStores.get(userId);
+  if (!store) {
+    // One encrypted key store per verified account; the filename is a digest
+    // so account IDs are not exposed in local file names.
+    const digest = createHash("sha256").update("cubics-ai:" + userId).digest("hex").slice(0, 32);
+    store = new AiConnectionStore(app.getPath("userData"), safeStorage, path.join(app.getPath("userData"), `ai-keys-${digest}.json`));
+    aiKeyStores.set(userId, store);
+  }
+  return store;
+}
+async function verifyAiAccount(expectedUserId) {
+  return serializeBrowserTask(() => verifyBrowserAccount(expectedUserId));
 }
 
 function devicePersonalVault() {
@@ -1188,16 +1201,18 @@ ipcMain.handle("cubics:clear-browser-data", (event, kind, widgetId, expectedUser
 });
 
 // BYOK model providers (ADR-0024). Credentials live only in the main process,
-// encrypted with safeStorage; the renderer receives connections, models and
-// completions, never keys or headers.
-ipcMain.handle("cubics:ai-providers", (event) => {
+// encrypted with safeStorage and scoped to the verified signed-in account.
+// The renderer receives connections, models and completions, never keys/headers.
+ipcMain.handle("cubics:ai-providers", async (event, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  return { available: getAiKeyStore().available(), providers: providerCatalog() };
+  const userId = await verifyAiAccount(expectedUserId);
+  return { available: getAiKeyStore(userId).available(), providers: providerCatalog() };
 });
 
-ipcMain.handle("cubics:ai-list", (event) => {
+ipcMain.handle("cubics:ai-list", async (event, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  const store = getAiKeyStore();
+  const userId = await verifyAiAccount(expectedUserId);
+  const store = getAiKeyStore(userId);
   return { available: store.available(), connections: store.list() };
 });
 
@@ -1217,9 +1232,10 @@ async function validateDraft(draft) {
   return testConnection(connection, draftCredentials(draft));
 }
 
-ipcMain.handle("cubics:ai-add", async (event, payload) => {
+ipcMain.handle("cubics:ai-add", async (event, payload, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  const store = getAiKeyStore();
+  const userId = await verifyAiAccount(expectedUserId);
+  const store = getAiKeyStore(userId);
   const draft = await store.build(payload, { requireKey: true });
   const status = await validateDraft(draft);
   if (status.status === "auth_failed") throw new Error(status.detail || "The provider rejected this API key");
@@ -1235,9 +1251,10 @@ ipcMain.handle("cubics:ai-add", async (event, payload) => {
   return { connection: updated, status: status.status, models: status.models };
 });
 
-ipcMain.handle("cubics:ai-update", async (event, id, payload) => {
+ipcMain.handle("cubics:ai-update", async (event, id, payload, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  const store = getAiKeyStore();
+  const userId = await verifyAiAccount(expectedUserId);
+  const store = getAiKeyStore(userId);
   if (typeof id !== "string") throw new Error("Invalid provider");
   const existing = store.get(id);
   if (!existing) throw new Error("Provider not found");
@@ -1261,14 +1278,16 @@ ipcMain.handle("cubics:ai-update", async (event, id, payload) => {
   return { connection: updated, status: status.status, models: status.models };
 });
 
-ipcMain.handle("cubics:ai-remove", (event, id) => {
+ipcMain.handle("cubics:ai-remove", async (event, id, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  return { removed: getAiKeyStore().remove(id) };
+  const userId = await verifyAiAccount(expectedUserId);
+  return { removed: getAiKeyStore(userId).remove(id) };
 });
 
-ipcMain.handle("cubics:ai-test", async (event, id) => {
+ipcMain.handle("cubics:ai-test", async (event, id, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  const store = getAiKeyStore();
+  const userId = await verifyAiAccount(expectedUserId);
+  const store = getAiKeyStore(userId);
   const credentials = store.credentials(id);
   if (!credentials) throw new Error("Provider not found");
   const status = await testConnection(credentials.connection, credentials);
@@ -1279,29 +1298,33 @@ ipcMain.handle("cubics:ai-test", async (event, id) => {
   return status;
 });
 
-ipcMain.handle("cubics:ai-set-selection", (event, id, selected) => {
+ipcMain.handle("cubics:ai-set-selection", async (event, id, selected, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const userId = await verifyAiAccount(expectedUserId);
   if (typeof id !== "string" || !Array.isArray(selected)) throw new Error("Invalid model selection");
-  return getAiKeyStore().setSelection(id, selected);
+  return getAiKeyStore(userId).setSelection(id, selected);
 });
 
-ipcMain.handle("cubics:ai-add-manual-model", (event, id, payload) => {
+ipcMain.handle("cubics:ai-add-manual-model", async (event, id, payload, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const userId = await verifyAiAccount(expectedUserId);
   if (typeof id !== "string" || !payload || typeof payload !== "object") {
     throw new Error("Invalid model");
   }
-  return getAiKeyStore().addManual(id, payload.modelId, payload.name);
+  return getAiKeyStore(userId).addManual(id, payload.modelId, payload.name);
 });
 
-ipcMain.handle("cubics:ai-remove-selected-model", (event, id, modelId) => {
+ipcMain.handle("cubics:ai-remove-selected-model", async (event, id, modelId, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
+  const userId = await verifyAiAccount(expectedUserId);
   if (typeof id !== "string" || typeof modelId !== "string") throw new Error("Invalid model");
-  return getAiKeyStore().removeSelected(id, modelId);
+  return getAiKeyStore(userId).removeSelected(id, modelId);
 });
 
-ipcMain.handle("cubics:ai-models", async (event, id) => {
+ipcMain.handle("cubics:ai-models", async (event, id, expectedUserId) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  const store = getAiKeyStore();
+  const userId = await verifyAiAccount(expectedUserId);
+  const store = getAiKeyStore(userId);
   const credentials = store.credentials(id);
   if (!credentials) throw new Error("Provider not found");
   const models = await discoverModels(credentials.connection, credentials);
@@ -1318,7 +1341,11 @@ function chatTarget(payload) {
 
 ipcMain.handle("cubics:ai-chat", async (event, payload) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  const store = getAiKeyStore();
+  let userId;
+  try { userId = await verifyAiAccount(payload?.expectedUserId); } catch {
+    return { ok: false, error: "Sign in to use AI with this account" };
+  }
+  const store = getAiKeyStore(userId);
   const { connectionId, model } = chatTarget(payload);
   const credentials = store.credentials(connectionId);
   if (!credentials) return { ok: false, error: "Provider not found" };
@@ -1336,7 +1363,11 @@ const activeAiStreams = new Map();
 
 ipcMain.handle("cubics:ai-stream", async (event, payload) => {
   if (!isTrustedRenderer(event, mainWindow, appOrigin)) throw new Error("Forbidden native caller");
-  const store = getAiKeyStore();
+  let userId;
+  try { userId = await verifyAiAccount(payload?.expectedUserId); } catch {
+    return { ok: false, error: "Sign in to use AI with this account" };
+  }
+  const store = getAiKeyStore(userId);
   const { connectionId, model } = chatTarget(payload);
   const credentials = store.credentials(connectionId);
   if (!credentials) return { ok: false, error: "Provider not found" };

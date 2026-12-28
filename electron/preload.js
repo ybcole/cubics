@@ -2,6 +2,9 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 let activeStreamRequestId = null;
+function validAiUser(value) {
+  return typeof value === "string" && /^[a-zA-Z0-9_-]{3,128}$/.test(value);
+}
 
 // M04 v1: explicit methods only. Never expose ipcRenderer, channel names,
 // fs, process or a generic native command dispatcher to remote web content.
@@ -184,60 +187,70 @@ const bridge = Object.freeze({
     return ipcRenderer.invoke("cubics:suggest", query);
   },
   ai: {
-    providers() { return ipcRenderer.invoke("cubics:ai-providers"); },
-    list() { return ipcRenderer.invoke("cubics:ai-list"); },
-    add(payload) {
-      if (!payload || typeof payload !== "object") return Promise.reject(new TypeError("Invalid AI provider"));
-      return ipcRenderer.invoke("cubics:ai-add", payload);
+    providers(expectedUserId) {
+      if (!validAiUser(expectedUserId)) return Promise.reject(new TypeError("AI account required"));
+      return ipcRenderer.invoke("cubics:ai-providers", expectedUserId);
     },
-    update(id, payload) {
-      if (typeof id !== "string" || !payload || typeof payload !== "object") {
+    list(expectedUserId) {
+      if (!validAiUser(expectedUserId)) return Promise.reject(new TypeError("AI account required"));
+      return ipcRenderer.invoke("cubics:ai-list", expectedUserId);
+    },
+    add(payload, expectedUserId) {
+      if (!payload || typeof payload !== "object" || !validAiUser(expectedUserId)) {
         return Promise.reject(new TypeError("Invalid AI provider"));
       }
-      return ipcRenderer.invoke("cubics:ai-update", id, payload);
+      return ipcRenderer.invoke("cubics:ai-add", payload, expectedUserId);
     },
-    remove(id) {
-      if (typeof id !== "string" || !id || id.length > 128) {
+    update(id, payload, expectedUserId) {
+      if (typeof id !== "string" || !payload || typeof payload !== "object" || !validAiUser(expectedUserId)) {
         return Promise.reject(new TypeError("Invalid AI provider"));
       }
-      return ipcRenderer.invoke("cubics:ai-remove", id);
+      return ipcRenderer.invoke("cubics:ai-update", id, payload, expectedUserId);
     },
-    test(id) {
-      if (typeof id !== "string" || !id || id.length > 128) {
+    remove(id, expectedUserId) {
+      if (typeof id !== "string" || !id || id.length > 128 || !validAiUser(expectedUserId)) {
         return Promise.reject(new TypeError("Invalid AI provider"));
       }
-      return ipcRenderer.invoke("cubics:ai-test", id);
+      return ipcRenderer.invoke("cubics:ai-remove", id, expectedUserId);
     },
-    models(id) {
-      if (typeof id !== "string" || !id || id.length > 128) {
+    test(id, expectedUserId) {
+      if (typeof id !== "string" || !id || id.length > 128 || !validAiUser(expectedUserId)) {
         return Promise.reject(new TypeError("Invalid AI provider"));
       }
-      return ipcRenderer.invoke("cubics:ai-models", id);
+      return ipcRenderer.invoke("cubics:ai-test", id, expectedUserId);
     },
-    setSelection(id, selected) {
-      if (typeof id !== "string" || !Array.isArray(selected)) {
+    models(id, expectedUserId) {
+      if (typeof id !== "string" || !id || id.length > 128 || !validAiUser(expectedUserId)) {
+        return Promise.reject(new TypeError("Invalid AI provider"));
+      }
+      return ipcRenderer.invoke("cubics:ai-models", id, expectedUserId);
+    },
+    setSelection(id, selected, expectedUserId) {
+      if (typeof id !== "string" || !Array.isArray(selected) || !validAiUser(expectedUserId)) {
         return Promise.reject(new TypeError("Invalid AI selection"));
       }
-      return ipcRenderer.invoke("cubics:ai-set-selection", id, selected);
+      return ipcRenderer.invoke("cubics:ai-set-selection", id, selected, expectedUserId);
     },
-    addManualModel(id, payload) {
-      if (typeof id !== "string" || !payload || typeof payload !== "object") {
+    addManualModel(id, payload, expectedUserId) {
+      if (typeof id !== "string" || !payload || typeof payload !== "object" || !validAiUser(expectedUserId)) {
         return Promise.reject(new TypeError("Invalid AI model"));
       }
-      return ipcRenderer.invoke("cubics:ai-add-manual-model", id, payload);
+      return ipcRenderer.invoke("cubics:ai-add-manual-model", id, payload, expectedUserId);
     },
-    removeSelectedModel(id, modelId) {
-      if (typeof id !== "string" || typeof modelId !== "string") {
+    removeSelectedModel(id, modelId, expectedUserId) {
+      if (typeof id !== "string" || typeof modelId !== "string" || !validAiUser(expectedUserId)) {
         return Promise.reject(new TypeError("Invalid AI model"));
       }
-      return ipcRenderer.invoke("cubics:ai-remove-selected-model", id, modelId);
+      return ipcRenderer.invoke("cubics:ai-remove-selected-model", id, modelId, expectedUserId);
     },
-    chat(payload) {
-      if (!payload || typeof payload !== "object") return Promise.reject(new TypeError("Invalid AI request"));
-      return ipcRenderer.invoke("cubics:ai-chat", payload);
+    chat(payload, expectedUserId) {
+      if (!payload || typeof payload !== "object" || !validAiUser(expectedUserId)) {
+        return Promise.reject(new TypeError("Invalid AI request"));
+      }
+      return ipcRenderer.invoke("cubics:ai-chat", { ...payload, expectedUserId });
     },
-    chatStream(payload, onDelta) {
-      if (!payload || typeof payload !== "object" || typeof onDelta !== "function") {
+    chatStream(payload, onDelta, expectedUserId) {
+      if (!payload || typeof payload !== "object" || typeof onDelta !== "function" || !validAiUser(expectedUserId)) {
         return Promise.reject(new TypeError("Invalid AI stream request"));
       }
       const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -247,7 +260,7 @@ const bridge = Object.freeze({
             typeof message.text === "string") onDelta(message.text);
       };
       ipcRenderer.on("cubics:ai-stream", listener);
-      return ipcRenderer.invoke("cubics:ai-stream", { ...payload, requestId }).finally(() => {
+      return ipcRenderer.invoke("cubics:ai-stream", { ...payload, requestId, expectedUserId }).finally(() => {
         if (activeStreamRequestId === requestId) activeStreamRequestId = null;
         ipcRenderer.removeListener("cubics:ai-stream", listener);
       });

@@ -761,3 +761,39 @@ test("M05 streamed AI text paints at most once per frame and prior chat lines st
   assert.match(page, /const AiChatLine = memo\(function AiChatLine/);
   assert.match(page, /<AiChatLine[\s\S]*?role=\{message\.role\}[\s\S]*?content=\{message\.content\}/);
 });
+
+test("M05 BYOK credentials and IPC are isolated per verified account", () => {
+  const read = (file) => fs.readFileSync(path.resolve(__dirname, "../../", file), "utf8");
+  const main = read("electron/main.js");
+  assert.match(main, /const aiKeyStores = new Map\(\);/);
+  assert.match(main, /function getAiKeyStore\(userId\)/);
+  assert.match(main, /ai-keys-\$\{digest\}\.json/);
+  assert.match(main, /async function verifyAiAccount\(expectedUserId\)/);
+  const handlers = ["ai-providers", "ai-list", "ai-add", "ai-update", "ai-remove", "ai-test", "ai-models",
+    "ai-set-selection", "ai-add-manual-model", "ai-remove-selected-model"];
+  for (const event of handlers) {
+    const start = main.indexOf(`ipcMain.handle("cubics:${event}"`);
+    const slice = main.slice(start, start + 420);
+    assert.match(slice, /verifyAiAccount\(expectedUserId\)/, `${event} must verify account`);
+  }
+  assert.match(main.slice(main.indexOf('ipcMain.handle("cubics:ai-chat"'), main.indexOf('ipcMain.handle("cubics:ai-chat"') + 500), /verifyAiAccount\(payload\?\.expectedUserId\)/);
+  assert.match(main.slice(main.indexOf('ipcMain.handle("cubics:ai-stream"'), main.indexOf('ipcMain.handle("cubics:ai-stream"') + 500), /verifyAiAccount\(payload\?\.expectedUserId\)/);
+  const preload = read("electron/preload.js");
+  assert.match(preload, /function validAiUser\(value\)/);
+  assert.match(preload, /expectedUserId/);
+  const settings = read("src/components/AiSettings.tsx");
+  assert.match(settings, /const \{ user \} = useUser\(\);/);
+  assert.match(settings, /const userId = user\?\.id \?\? "";/);
+  assert.match(settings, /ai\.providers\(userId\)/);
+  assert.match(settings, /ai\.list\(userId\)/);
+  const page = read("src/components/SpaceCanvasPage.tsx");
+  assert.match(page, /window\.cubics\.ai\.list\(clerkUserId\)/);
+  assert.match(page, /clerkUserId \|\| ""/);
+  // Two stores never share a file path when constructed per account.
+  const a = path.join(os.tmpdir(), "cubics-ai-a.json");
+  const b = path.join(os.tmpdir(), "cubics-ai-b.json");
+  const { AiConnectionStore } = require("../../electron/ai-byok.cjs");
+  const storeA = new AiConnectionStore(os.tmpdir(), fakeSafeStorage(), a);
+  const storeB = new AiConnectionStore(os.tmpdir(), fakeSafeStorage(), b);
+  assert.notEqual(storeA.file, storeB.file);
+});

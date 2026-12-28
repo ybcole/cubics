@@ -482,62 +482,62 @@
     },
     {
       "event": "cubics:ai-providers",
-      "permission": "Top-level trusted app renderer only",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store)",
       "current": "Provider preset metadata and whether OS-encrypted key storage is available; no keys or network"
     },
     {
       "event": "cubics:ai-list",
-      "permission": "Top-level trusted app renderer only",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store)",
       "current": "Lists configured provider connections and public metadata (type/name/base URL/wire/auth/models flags); keys never returned"
     },
     {
       "event": "cubics:ai-add",
-      "permission": "Top-level trusted app renderer only; OS safeStorage required",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store); OS safeStorage required",
       "current": "Validates a provider, OS-encrypts credentials and stores non-secret config; discovered models are stored as a catalog only and are never auto-selected"
     },
     {
       "event": "cubics:ai-remove",
-      "permission": "Top-level trusted app renderer only",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store)",
       "current": "Deletes one stored BYOK entry by id"
     },
     {
       "event": "cubics:ai-chat",
-      "permission": "Top-level trusted app renderer only; key decrypted in main for the outbound call",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store); key decrypted in main for the outbound call",
       "current": "Direct main-process HTTPS request for a connection/model; bounded body/response, no generation retries, 60s timeout; text only, never credentials"
     },
     {
       "event": "cubics:ai-models",
-      "permission": "Top-level trusted app renderer only; stored key or draft key used in main",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store); stored key or draft key used in main",
       "current": "Discovers and stores the provider model catalog for a connection; preserves user selections and never activates new models"
     },
     {
       "event": "cubics:ai-stream",
-      "permission": "Top-level trusted app renderer only; stored key decrypted in main",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store); stored key decrypted in main",
       "current": "Streams SSE deltas for chat/responses/anthropic with capped buffers/events; abortable, no generation retries; text only"
     },
     {
       "event": "cubics:ai-update",
-      "permission": "Top-level trusted app renderer only",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store)",
       "current": "Updates a provider connection; blank key/headers keep stored ciphertext; validates before saving"
     },
     {
       "event": "cubics:ai-test",
-      "permission": "Top-level trusted app renderer only",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store)",
       "current": "Tests a connection and refreshes the discovered catalog; returns status and models without changing the selection"
     },
     {
       "event": "cubics:ai-set-selection",
-      "permission": "Top-level trusted app renderer only",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store)",
       "current": "Replaces the selected model list for a connection (exact IDs, discovered/manual source); never stores credentials"
     },
     {
       "event": "cubics:ai-add-manual-model",
-      "permission": "Top-level trusted app renderer only",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store)",
       "current": "Registers one manual model id on a connection, rejecting duplicates within that connection; exact ID preserved"
     },
     {
       "event": "cubics:ai-remove-selected-model",
-      "permission": "Top-level trusted app renderer only",
+      "permission": "Top-level trusted app renderer only; verified signed-in account required (per-account credential store)",
       "current": "Removes one selected model id from a connection without touching credentials or discovered catalog"
     },
     {
