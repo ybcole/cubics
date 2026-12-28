@@ -722,3 +722,33 @@ test("M05 long streaming responses are not aborted after the header timeout", as
   assert.equal(reply, "Hello");
   assert.deepEqual(deltas, ["He", "llo"]);
 });
+
+test("M05 large provider model catalogs (Kilo gateway) add and discover without failing", async () => {
+  const connection = {
+    id: "kilo", type: "custom", name: "Kilo", baseUrl: "https://ai-gateway.kilo.ai/api/v1",
+    wireApi: "chat", authMode: "api-key",
+  };
+  const credentials = { apiKey: "sk-test", headers: {} };
+  const catalog = JSON.stringify({
+    data: Array.from({ length: 900 }, (_, i) => ({
+      id: `kilo/model-${i}`, name: `Model ${i}`, description: "x".repeat(800),
+    })),
+  });
+  assert.ok(Buffer.byteLength(catalog) > 262144 && Buffer.byteLength(catalog) < 8 * 1024 * 1024);
+  const models = await discoverModels(connection, credentials, {
+    transport: async () => ({ status: 200, headers: {}, stream: streamOf(catalog) }),
+  });
+  assert.equal(models.length, 500);
+  assert.equal(models[0].id, "kilo/model-0");
+  const checked = await testConnection(connection, credentials, {
+    transport: async () => ({ status: 200, headers: {}, stream: streamOf(catalog) }),
+  });
+  assert.equal(checked.status, "connected");
+  assert.equal(checked.models.length, 500);
+  // Even a truly oversized catalog must not block adding an authenticated provider.
+  const huge = await testConnection(connection, credentials, {
+    transport: async () => ({ status: 200, headers: {}, stream: streamOf(Buffer.alloc(9 * 1024 * 1024, 120)) }),
+  });
+  assert.equal(huge.status, "connected");
+  assert.deepEqual(huge.models, []);
+});

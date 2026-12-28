@@ -86,6 +86,9 @@ const PROVIDER_TYPES = Object.freeze({
 const MAX_MODELS = 500;
 const MAX_MODEL_CHARS = 160;
 const MAX_RESPONSE_BYTES = 262144;
+// Model catalogs (e.g. ai-gateway.kilo.ai) include long descriptions and can
+// exceed a few hundred KB; discovery is read-only metadata and gets a larger cap.
+const MAX_MODEL_LIST_BYTES = 8 * 1024 * 1024;
 const MAX_SSE_BUFFER = 262144;
 const MAX_SSE_EVENT = 65536;
 const MAX_RESPONSE_CHARS = 20000;
@@ -956,12 +959,19 @@ async function testConnection(connection, credentials, options = {}) {
       return { status: "auth_failed", models: [], detail: "Authentication failed" };
     }
     if (response.status >= 200 && response.status < 300) {
-      const text = await readCapped(response.stream);
       try {
+        const text = await readCapped(response.stream, MAX_MODEL_LIST_BYTES);
         const models = await readModelsPayload(JSON.parse(text));
         return { status: "connected", models };
-      } catch {
-        return { status: "connected", models: [], detail: "Model list could not be parsed" };
+      } catch (error) {
+        // Auth succeeded even if the catalog is malformed or unusually large;
+        // the provider can still be added and models entered manually.
+        return {
+          status: "connected", models: [],
+          detail: /too large/.test(String(error?.message || ""))
+            ? "Model list was too large; add models manually"
+            : "Model list could not be parsed",
+        };
       }
     }
     if (response.status >= 500) {
@@ -1021,7 +1031,7 @@ async function discoverModels(connection, credentials, options = {}) {
   if (response.status >= 300 && response.status < 400) throw new Error("AI endpoint redirects are not allowed");
   if (!response.status || response.status >= 500) throw new Error("The provider is unreachable");
   if (response.status !== 200) throw new Error(`Model discovery failed (${response.status})`);
-  const text = await readCapped(response.stream);
+  const text = await readCapped(response.stream, MAX_MODEL_LIST_BYTES);
   let payload;
   try { payload = JSON.parse(text); } catch { throw new Error("The provider returned an invalid model list"); }
   return readModelsPayload(payload);
