@@ -36,6 +36,7 @@ interface StreamedTabViewProps {
   currentUserId?: string | null;
   currentUserName: string;
   onDelete: () => void;
+  onDuplicate: () => void;
   onMaximize?: () => void;
   maximized?: boolean;
   onUrlChange?: (widgetId: string, url: string) => void;
@@ -324,6 +325,7 @@ function StreamedTabView({
   currentUserId,
   currentUserName,
   onDelete,
+  onDuplicate,
   onMaximize,
   maximized = false,
   onUrlChange,
@@ -587,6 +589,7 @@ function StreamedTabView({
         onReload={started && ready ? () => webviewRef.current?.reload() : undefined}
         onNavigate={navigate}
         onDelete={onDelete}
+        onDuplicate={onDuplicate}
         onMaximize={onMaximize}
         maximized={maximized}
         canGoBack={started && ready && history.back}

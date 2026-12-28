@@ -26,6 +26,7 @@ interface PersonalTabViewProps {
   widget: Widget;
   userId?: string | null;
   onDelete: () => void;
+  onDuplicate: () => void;
   onMaximize?: () => void;
   maximized?: boolean;
   isDragging?: boolean;
@@ -36,7 +37,7 @@ interface PersonalTabViewProps {
   onActivate?: () => void;
 }
 
-function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = false, isDragging = false, onGoLive, inactive = false, onActivate }: PersonalTabViewProps) {
+function PersonalTabView({ widget, userId, onDelete, onDuplicate, onMaximize, maximized = false, isDragging = false, onGoLive, inactive = false, onActivate }: PersonalTabViewProps) {
   const frameRef = useRef<WebviewElement | null>(null);
   const registeredGuestRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -221,6 +222,7 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
         onReload={() => navigate("reload")}
         onNavigate={open}
         onDelete={onDelete}
+        onDuplicate={onDuplicate}
         onMaximize={onMaximize}
         maximized={maximized}
         canGoBack={ready && history.back}

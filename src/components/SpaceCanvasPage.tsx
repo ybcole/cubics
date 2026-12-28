@@ -1590,7 +1590,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     return { x, y };
   }, []);
 
-  const addWidgetFromUrl = useCallback(async ({ title, url, w, h, type }: { title: string; url: string; w: number; h: number; type?: Widget["type"] }) => {
+  const addWidgetFromUrl = useCallback(async ({ title, url, w, h, type, position }: { title: string; url: string; w: number; h: number; type?: Widget["type"]; position?: { x: number; y: number } }) => {
     // Cloud spaces are shared: a new tab is Live by default. Device-local Home
     // stays Personal (and never syncs its URL).
     // Cloud spaces are streaming-only; Home is device-local personal tabs only.
@@ -1614,7 +1614,9 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         return;
       }
     }
-    const { x, y } = getCenterCanvasPos(w, h);
+    const center = getCenterCanvasPos(w, h);
+    const x = position ? Math.max(0, Math.min(CANVAS_W - w, position.x)) : center.x;
+    const y = position ? Math.max(0, Math.min(CANVAS_H - h, position.y)) : center.y;
     if (localMode) {
       if (kind === "live-tab") {
         window.alert("Sign in to use streaming tabs. Local tabs and Personal browsing work without an account.");
@@ -1719,6 +1721,36 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       window.alert("Could not create the tab. Check your connection and try again.");
     }
   }, [roomId, getCenterCanvasPos, clerkUserId, localMode, enqueueOperation]);
+
+  const duplicateWidget = useCallback(async (id: string) => {
+    const source = widgets.find(widget => widget.id === id);
+    if (!source || cancelledCreatesRef.current.has(id) || source.pending) return;
+    let url = source.url || "about:blank";
+    if (source.type === "iframe") {
+      try {
+        const saved = await window.cubics?.readPersonalNavigation?.(
+          roomId, source.id, clerkUserId || LOCAL_USER_ID
+        );
+        if (saved && typeof saved.url === "string" && saved.url) url = saved.url;
+      } catch { /* fall back to the known destination */ }
+    } else {
+      const guest = Array.from(
+        document.querySelectorAll<HTMLElement & { getURL?: () => string }>("webview[data-widget-id]")
+      ).find(element => element.dataset.widgetId === source.id);
+      try {
+        const current = guest?.getURL?.();
+        if (current && current !== "about:blank") url = current;
+      } catch { /* fall back to the persisted URL */ }
+    }
+    await addWidgetFromUrl({
+      title: source.title,
+      url,
+      w: source.w ?? DEFAULT_W,
+      h: source.h ?? DEFAULT_H,
+      type: source.type,
+      position: { x: (source.x ?? 0) + 28, y: (source.y ?? 0) + 28 },
+    });
+  }, [widgets, roomId, clerkUserId, addWidgetFromUrl]);
 
   // M15.03 staged hosted write path: only active when the explicit hosted API
   // flag is enabled; legacy Socket.IO/API writes run otherwise.
@@ -1960,6 +1992,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         currentUserId={clerkUserId}
         currentUserName={userName}
         onDelete={deleteWidget}
+        onDuplicate={duplicateWidget}
         onToggleMaximize={toggleMaximizeWidget}
         maximized={maximizedId === widget.id}
         viewport={maximizedViewport}
@@ -1973,7 +2006,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       />
     ));
   }, [widgets, zoom, lodZoom, draggingId, zOrder, roomId, localMode, clerkUserId, userName,
-    deleteWidget, toggleMaximizeWidget, maximizedId, maximizedViewport, raiseWidget, convertToLive, updateWidgetUrl, persistGeometry]);
+    deleteWidget, duplicateWidget, toggleMaximizeWidget, maximizedId, maximizedViewport, raiseWidget, convertToLive, updateWidgetUrl, persistGeometry]);
 
   return (
     <div className="h-screen relative overflow-hidden">
@@ -2451,6 +2484,7 @@ interface WidgetRendererProps {
   currentUserId?: string | null;
   currentUserName: string;
   onDelete: (id: string) => void;
+  onDuplicate: (id: string) => void;
   onToggleMaximize: (id: string) => void;
   maximized: boolean;
   viewport: { width: number; height: number };
@@ -2463,7 +2497,7 @@ interface WidgetRendererProps {
   persistGeometry?: (widgetId: string, geometry: { x: number; y: number; w: number; h: number }) => boolean;
 }
 
-const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isDragging, zIndex, isTopmost, roomId, localMode, currentUserId, currentUserName, onDelete, onToggleMaximize, maximized, viewport, onActivate, onGoLive, onUrlChange, setDraggingId, setZOrder, setWidgets, persistGeometry }: WidgetRendererProps) {
+const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isDragging, zIndex, isTopmost, roomId, localMode, currentUserId, currentUserName, onDelete, onDuplicate, onToggleMaximize, maximized, viewport, onActivate, onGoLive, onUrlChange, setDraggingId, setZOrder, setWidgets, persistGeometry }: WidgetRendererProps) {
   const w = widget.w || DEFAULT_W;
   const h = widget.h || DEFAULT_H;
   const lastEmitRef = useRef(0);
@@ -2532,6 +2566,7 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
   }, [setDraggingId, onResizeStop]);
 
   const handleDelete = useCallback(() => onDelete(widget.id), [onDelete, widget.id]);
+  const handleDuplicate = useCallback(() => onDuplicate(widget.id), [onDuplicate, widget.id]);
   const handleToggleMaximize = useCallback(() => onToggleMaximize(widget.id), [onToggleMaximize, widget.id]);
   const handleActivate = useCallback(() => onActivate(widget.id), [onActivate, widget.id]);
 
@@ -2598,6 +2633,7 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
           currentUserId={currentUserId}
           currentUserName={currentUserName}
           onDelete={handleDelete}
+          onDuplicate={handleDuplicate}
           onMaximize={handleToggleMaximize}
           maximized={maximized}
           isResizing={resizing}
@@ -2616,6 +2652,7 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
           widget={widget}
           userId={currentUserId}
           onDelete={handleDelete}
+          onDuplicate={handleDuplicate}
           onMaximize={handleToggleMaximize}
           maximized={maximized}
           isDragging={isDragging}
