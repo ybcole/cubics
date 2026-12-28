@@ -44,7 +44,7 @@ Tailwind's default palette is **disabled**. Only these names exist.
 | `accent-ring` | `--color-accent-ring` | `#000000` | Focus ring only |
 | `danger` | `--color-danger` | `#dc2626` | Destructive actions and errors only |
 | `danger-soft` / `danger-line` | same pattern | `#fef2f2` / `#fecaca` | Error fill / border, danger hover fill |
-| `success` | `--color-success` | `#16a34a` | Presence/live dots and "copied" check only |
+| `success` | `--color-success` | `#059669` | Presence/live dots and "copied" check only |
 
 Rules
 - Body text is `fg`; secondary `fg-muted`. `fg-subtle` is never used for text a person must read to complete a task.
