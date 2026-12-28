@@ -256,8 +256,18 @@ function bindBrowserSessionGuest(guest, tabId, generation, webContentsId) {
     let canGoBack, canGoForward;
     try {
       if (guest.navigationHistory) {
-        canGoBack = guest.navigationHistory.canGoBack();
-        canGoForward = guest.navigationHistory.canGoForward();
+        const history = guest.navigationHistory;
+        // Electron's canGoBack/canGoForward flags can lag same-document
+        // entries in SPA pages; derive from the entry list + active index.
+        const entries = typeof history.getAllEntries === "function" ? history.getAllEntries() : null;
+        const activeIndex = typeof history.getActiveIndex === "function" ? history.getActiveIndex() : -1;
+        if (Array.isArray(entries) && activeIndex >= 0) {
+          canGoBack = activeIndex > 0;
+          canGoForward = activeIndex < entries.length - 1;
+        } else {
+          canGoBack = history.canGoBack();
+          canGoForward = history.canGoForward();
+        }
       }
     } catch {}
     const result = browserSessions.recordFromNative(tabId, {

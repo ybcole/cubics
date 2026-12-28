@@ -13,12 +13,14 @@ import { captureWebview, type Capture } from "@/lib/live/capture";
 import { hostTabDirect, watchTabDirect, type DirectHost } from "@/lib/live/p2p";
 import { TAB_TRANSPORT } from "@/lib/live/transport";
 import { useGuestPartition } from "@/lib/browser/useGuestPartition";
+import { useGuestHistory } from "@/lib/browser/useGuestHistory";
 
 const isElectron = typeof window !== "undefined" && Boolean(window.cubics?.isElectron);
 
 interface WebviewElement extends HTMLElement {
   goBack(): void;
   goForward(): void;
+  executeJavaScript(code: string): Promise<unknown>;
   canGoBack(): boolean;
   canGoForward(): boolean;
   reload(): void;
@@ -337,7 +339,7 @@ function StreamedTabView({
   const [guestBox, setGuestBox] = useState<{ width: number; height: number } | null>(null);
   const { partition: browserPartition, generation: browserGeneration } =
     useGuestPartition("tab", currentUserId, widget.id);
-  const [history, setHistory] = useState({ back: false, forward: false });
+  const { history, seed: seedHistory, record: recordHistory, move: moveHistory, reset: resetHistory } = useGuestHistory(webviewRef);
   const lastPersistedUrl = useRef(widget.url || "");
   const hostInfoRef = useRef({ kind: "live" as const, ownerId: widget.createdBy || currentUserId, hostName: currentUserName });
   hostInfoRef.current = { kind: "live" as const, ownerId: widget.createdBy || currentUserId, hostName: currentUserName };
@@ -433,11 +435,6 @@ function StreamedTabView({
     if (!started || !isElectron) return;
     const wv = webviewRef.current;
     if (!wv) return;
-    const updateHistory = () => {
-      try {
-        setHistory({ back: wv.canGoBack(), forward: wv.canGoForward() });
-      } catch { setHistory({ back: false, forward: false }); }
-    };
     const registerSession = () => {
       if (!isElectron || !window.cubics?.registerBrowserSession || !currentUserId) return;
       let guestId = 0;
@@ -449,16 +446,19 @@ function StreamedTabView({
         .catch(() => { registeredGuestRef.current = 0; });
     };
     const onReady = () => {
-      setReady(true); updateHistory(); registerSession();
+      setReady(true);
+      try { seedHistory(wv.getURL()); } catch {}
+      registerSession();
       try { (wv as any).setZoomFactor?.(1); } catch {}
     };
     const onNavigate = (event: Event) => {
+      if ((event as Event & { isMainFrame?: boolean }).isMainFrame === false) return;
       const value = (event as Event & { url?: string }).url || wv.getURL();
       if (value && value !== "about:blank") {
         setUrlValue(value);
         setDraftUrl(value);
+        recordHistory(value);
       }
-      updateHistory();
     };
     wv.addEventListener("dom-ready", onReady);
     wv.addEventListener("did-finish-load", onReady);
@@ -473,7 +473,11 @@ function StreamedTabView({
       wv.removeEventListener("did-navigate", onNavigate);
       wv.removeEventListener("did-navigate-in-page", onNavigate);
     };
-  }, [started, startUrl, currentUserId, widget.id, widget.roomId]);
+  }, [started, startUrl, currentUserId, widget.id, widget.roomId, seedHistory, recordHistory]);
+
+  useEffect(() => {
+    resetHistory();
+  }, [browserPartition, browserGeneration, started, resetHistory]);
 
   // host: only capture/encode while someone is actually watching
   useEffect(() => {
@@ -578,8 +582,8 @@ function StreamedTabView({
     >
       <SafariTabBar
         url={started ? urlValue : hostState?.hostId ? widget.url : draftUrl}
-        onBack={started && ready ? () => webviewRef.current?.goBack() : undefined}
-        onForward={started && ready ? () => webviewRef.current?.goForward() : undefined}
+        onBack={started && ready ? () => moveHistory("back") : undefined}
+        onForward={started && ready ? () => moveHistory("forward") : undefined}
         onReload={started && ready ? () => webviewRef.current?.reload() : undefined}
         onNavigate={navigate}
         onDelete={onDelete}

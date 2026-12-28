@@ -3,6 +3,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { Widget } from "@/types";
 import { useGuestPartition } from "@/lib/browser/useGuestPartition";
+import { useGuestHistory } from "@/lib/browser/useGuestHistory";
 import { observeColdGuest } from "@/lib/canvas/visibility";
 import SafariTabBar from "@/components/SafariTabBar";
 
@@ -11,6 +12,7 @@ const isElectron = typeof window !== "undefined" && Boolean(window.cubics?.isEle
 interface WebviewElement extends HTMLElement {
   goBack(): void;
   goForward(): void;
+  executeJavaScript(code: string): Promise<unknown>;
   canGoBack(): boolean;
   canGoForward(): boolean;
   reload(): void;
@@ -52,7 +54,7 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
   const [currentUrl, setCurrentUrl] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [history, setHistory] = useState({ back: false, forward: false });
+  const { history, seed: seedHistory, record: recordHistory, move: moveHistory, reset: resetHistory } = useGuestHistory(frameRef);
 
   useEffect(() => {
     const node = stageRef.current;
@@ -136,11 +138,6 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
   useEffect(() => {
     const frame = frameRef.current;
     if (!isElectron || !frame) return;
-    const updateHistory = () => {
-      try {
-        setHistory({ back: frame.canGoBack(), forward: frame.canGoForward() });
-      } catch { setHistory({ back: false, forward: false }); }
-    };
     const registerSession = () => {
       if (!isElectron || !window.cubics?.registerBrowserSession || !userId) return;
       let guestId = 0;
@@ -152,12 +149,15 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
         .catch(() => { registeredGuestRef.current = 0; });
     };
     const onReady = () => {
-      setReady(true); updateHistory(); registerSession();
+      setReady(true);
+      try { seedHistory(frame.getURL()); } catch {}
+      registerSession();
       try { (frame as any).setZoomFactor?.(1); } catch {}
     };
     const onNavigate = (event: Event) => {
+      if ((event as Event & { isMainFrame?: boolean }).isMainFrame === false) return;
       const next = (event as Event & { url?: string }).url || frame.getURL();
-      updateHistory();
+      recordHistory(next);
       if (!next || next === "about:blank" || !userId || !partition) return;
       setCurrentUrl(next);
       // Navigation and redirects update only the encrypted per-device vault.
@@ -175,7 +175,11 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
       frame.removeEventListener("did-navigate", onNavigate);
       frame.removeEventListener("did-navigate-in-page", onNavigate);
     };
-  }, [guestAdmitted, srcUrl, partition, generation, userId, widget.roomId, widget.id]);
+  }, [guestAdmitted, srcUrl, partition, generation, userId, widget.roomId, widget.id, seedHistory, recordHistory]);
+
+  useEffect(() => {
+    resetHistory();
+  }, [partition, generation, resetHistory]);
 
   const open = useCallback(async (url: string) => {
     if (!isElectron || !window.cubics || !partition || !userId) return;
@@ -196,10 +200,10 @@ function PersonalTabView({ widget, userId, onDelete, onMaximize, maximized = fal
   const navigate = useCallback((action: "back" | "forward" | "reload") => {
     const frame = frameRef.current;
     if (!frame || !ready) return;
-    if (action === "back") frame.goBack();
-    else if (action === "forward") frame.goForward();
+    if (action === "back") moveHistory("back");
+    else if (action === "forward") moveHistory("forward");
     else frame.reload();
-  }, [ready]);
+  }, [ready, moveHistory]);
 
   // Personal tabs can switch to Live (same box, broadcasts the page).
   const canGoLive = !!onGoLive && !!currentUrl && currentUrl !== "about:blank";
