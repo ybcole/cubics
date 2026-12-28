@@ -1010,34 +1010,34 @@
     @apply flex items-center gap-2 px-3 py-1.5 shrink-0 min-h-[34px] select-none z-[2]
       bg-surface border-b border-line cursor-default;
   }
-  /* Circular live control, right of a tab's URL field. Grey when off; a click
-     starts hosting (red). Disabled while someone else hosts or on private tabs. */
+  /* Dot-only live control, immediately outside the right edge of the tab's
+     URL field. No outer ring: only the status dot is visible. */
   .live-toggle {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
+    flex-shrink: 0;
+    width: 18px;
     height: 22px;
-    border-radius: 9999px;
-    border: 1px solid var(--color-line-strong);
+    padding: 0;
+    border: none;
+    border-radius: 0;
     background: transparent;
+    outline: none;
     cursor: pointer;
-    transition: border-color 150ms ease;
   }
   .live-toggle .live-dot {
     width: 8px;
     height: 8px;
     border-radius: 9999px;
     background: var(--color-fg-subtle);
-    transition: background-color 150ms ease;
+    transition: background-color 150ms ease, transform 150ms ease;
   }
-  .live-toggle:hover { border-color: var(--color-fg-muted); }
-  .live-toggle:hover .live-dot { background: var(--color-fg-muted); }
-  .live-toggle.is-live { border-color: var(--color-danger); }
+  .live-toggle:hover .live-dot { background: var(--color-fg-muted); transform: scale(1.15); }
+  .live-toggle:focus-visible .live-dot { outline: 2px solid var(--color-fg); outline-offset: 3px; }
   .live-toggle.is-live .live-dot { background: var(--color-danger); }
   .live-toggle:disabled { opacity: 0.45; cursor: default; }
-  .live-toggle:disabled:hover { border-color: var(--color-line-strong); }
-  .live-toggle:disabled:hover .live-dot { background: var(--color-fg-subtle); }
+  .live-toggle:disabled:hover .live-dot { background: var(--color-fg-subtle); transform: none; }
   .widget-card-body { @apply flex-1 relative min-h-0 overflow-hidden; }
   /* Lower tabs keep their header usable, but a click anywhere in the page
      raises the tab first (guest clicks never reach the host DOM). */

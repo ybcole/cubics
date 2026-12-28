@@ -25,6 +25,8 @@ test("Every tab header has the circular live toggle; grey off, red live", () => 
   const css = read("src/app/globals.css");
   assert.match(css, /\.live-toggle \.live-dot \{[^}]*background: var\(--color-fg-subtle\)/);
   assert.match(css, /\.live-toggle\.is-live \.live-dot \{ background: var\(--color-danger\)/);
+  assert.match(css, /\.live-toggle \{[^}]*border: none;/);
+  assert.doesNotMatch(css, /\.live-toggle \{[^}]*border: 1px solid/);
 });
 
 test("Cloud spaces create streaming tabs only; Home creates local tabs and has no live option", () => {

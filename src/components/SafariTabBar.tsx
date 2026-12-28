@@ -35,7 +35,7 @@ export default function SafariTabBar({
   const liveDisabled = live === "unavailable" || !onToggleLive;
   return (
     <div
-      className="widget-card-header widget-drag-handle !grid !grid-cols-[32px_minmax(0,1fr)_auto] !gap-1.5 !px-2"
+      className="widget-card-header widget-drag-handle !grid !grid-cols-[32px_minmax(0,1fr)] !gap-1.5 !px-2"
       aria-label="Browser controls"
       onDoubleClick={(e) => {
         // Double-clicking a control (URL field, buttons) keeps its own meaning.
@@ -63,9 +63,6 @@ export default function SafariTabBar({
         </div>
         <AddressField url={url} onNavigate={onNavigate} onReload={onReload}
           canReload={canReload} editable={editable} placeholder={placeholder} />
-      </div>
-
-      <div className="flex items-center justify-end">
         {showLive && (
           <button
             type="button"

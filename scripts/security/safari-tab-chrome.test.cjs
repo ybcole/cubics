@@ -9,7 +9,7 @@ test("Safari tab toolbar has close, live toggle, back, forward, centered hostnam
   const bar = chrome + read("src/components/AddressField.tsx");
   assert.match(bar, /siteLabel\(url\)/);
   assert.match(bar, /url\.hostname\.replace/);
-  assert.match(bar, /!grid-cols-\[32px_minmax\(0,1fr\)_auto\]/);
+  assert.match(bar, /!grid-cols-\[32px_minmax\(0,1fr\)\]/);
   assert.match(bar, /aria-label="Close tab"/);
   // No maximize button; double-clicking the header (not a control) maximizes.
   assert.doesNotMatch(bar, /Maximize2|Minimize2|Maximize tab|Restore tab/);
