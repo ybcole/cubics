@@ -1035,7 +1035,7 @@
   }
   .live-toggle:hover .live-dot { background: var(--color-fg-muted); transform: scale(1.15); }
   .live-toggle:focus-visible .live-dot { outline: 2px solid var(--color-fg); outline-offset: 3px; }
-  .live-toggle.is-live .live-dot { background: var(--color-danger); }
+  .live-toggle.is-live .live-dot { background: var(--color-success); }
   .live-toggle:disabled { opacity: 0.45; cursor: default; }
   .live-toggle:disabled:hover .live-dot { background: var(--color-fg-subtle); transform: none; }
   .widget-card-body { @apply flex-1 relative min-h-0 overflow-hidden; }
