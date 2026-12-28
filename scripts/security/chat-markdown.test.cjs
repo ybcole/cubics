@@ -52,7 +52,8 @@ test("M18 markdown blocks cover lists, code, headings, quotes and tables", () =>
 
 test("M18 assistant AI replies are plain text with markdown; user bubbles are light", () => {
   const page = fs.readFileSync(path.resolve(__dirname, "../../src/components/SpaceCanvasPage.tsx"), "utf8");
-  assert.match(page, /plain=\{message\.role === "assistant"\}/);
+  assert.match(page, /plain=\{role === "assistant"\}/);
+  assert.match(page, /<AiChatLine/);
   assert.match(page, /if \(plain && !isSelf\) \{/);
   assert.match(page, /className="chat-msg chat-msg-plain"/);
   assert.match(page, /className="chat-plain-text chat-markdown">\{renderMarkdown\(msg\.content\)\}/);
