@@ -752,3 +752,12 @@ test("M05 large provider model catalogs (Kilo gateway) add and discover without 
   assert.equal(huge.status, "connected");
   assert.deepEqual(huge.models, []);
 });
+
+test("M05 streamed AI text paints at most once per frame and prior chat lines stay memoized", () => {
+  const page = fs.readFileSync(path.resolve(__dirname, "../../src/components/SpaceCanvasPage.tsx"), "utf8");
+  assert.match(page, /deltaFrame = requestAnimationFrame\(\(\) => \{/);
+  assert.match(page, /if \(deltaFrame !== null\) return;/);
+  assert.match(page, /cancelAnimationFrame\(deltaFrame\)/);
+  assert.match(page, /const AiChatLine = memo\(function AiChatLine/);
+  assert.match(page, /<AiChatLine[\s\S]*?role=\{message\.role\}[\s\S]*?content=\{message\.content\}/);
+});

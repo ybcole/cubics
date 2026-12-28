@@ -1388,6 +1388,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     let assistantText = "";
     let placeholderAdded = false;
     let failure = "";
+    let deltaFrame: number | null = null;
     try {
       if (!threadId) {
         const created = await fetch("/api/ai/threads", {
@@ -1429,10 +1430,21 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
           { connectionId: target.connectionId, model: target.model, messages: providerMessages, ...(image ? { image } : {}) },
           (delta) => {
             assistantText += delta;
-            setAiMessages((prev) => prev.map((message) => message.id === assistantId
-              ? { ...message, content: assistantText } : message));
+            if (deltaFrame !== null) return;
+            // Coalesce rapid token deltas into at most one paint per frame so
+            // long chats/markdown never become the streaming bottleneck.
+            deltaFrame = requestAnimationFrame(() => {
+              deltaFrame = null;
+              const text = assistantText;
+              setAiMessages((prev) => prev.map((message) => message.id === assistantId
+                ? { ...message, content: text } : message));
+            });
           },
         );
+        if (deltaFrame !== null) {
+          cancelAnimationFrame(deltaFrame);
+          deltaFrame = null;
+        }
         if (reply.ok && reply.content) {
           assistantText = reply.content;
           setAiMessages((prev) => prev.map((message) => message.id === assistantId
@@ -1476,6 +1488,10 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         if (attachment) setAiAttachment(attachment);
       }
     } finally {
+      if (deltaFrame !== null) {
+        cancelAnimationFrame(deltaFrame);
+        deltaFrame = null;
+      }
       // Stop "Thinking…" as soon as the provider call settles; history saving
       // runs afterwards and must never leave the chat in a busy state.
       setAiBusy(false);
@@ -2159,18 +2175,14 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
                       </div>
                     )}
                     {aiMessages.map((message) => (
-                      <ChatLine
+                      <AiChatLine
                         key={message.id}
-                        msg={{
-                          id: message.id,
-                          type: message.role === "system" ? "system" : "user",
-                          userId: message.role === "user" ? (clerkUserId || "you") : "ai",
-                          userName: message.role === "user" ? (userName || "You") : "AI",
-                          content: message.content,
-                          createdAt: message.createdAt,
-                        }}
-                        isSelf={message.role === "user"}
-                        plain={message.role === "assistant"}
+                        id={message.id}
+                        role={message.role}
+                        content={message.content}
+                        createdAt={message.createdAt}
+                        userId={clerkUserId || "you"}
+                        userName={userName || "You"}
                       />
                     ))}
                     {aiBusy && <div className="chat-status">Thinking…</div>}
@@ -2405,6 +2417,25 @@ const ChatLine = memo(function ChatLine({ msg, isSelf, fading = false, markdown 
         </div>
       </div>
     </div>
+  );
+});
+
+const AiChatLine = memo(function AiChatLine({ id, role, content, createdAt, userId, userName }: {
+  id: string; role: string; content: string; createdAt: string; userId: string; userName: string;
+}) {
+  return (
+    <ChatLine
+      msg={{
+        id,
+        type: role === "system" ? "system" : "user",
+        userId: role === "user" ? userId : "ai",
+        userName: role === "user" ? userName : "AI",
+        content,
+        createdAt,
+      }}
+      isSelf={role === "user"}
+      plain={role === "assistant"}
+    />
   );
 });
 
