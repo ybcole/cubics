@@ -61,3 +61,13 @@ test("M18 open space and AI chat share one fixed height while history scrolls", 
   assert.match(page, /method: "DELETE"/);
   assert.match(css, /\.chat-history-row:hover \.chat-history-delete/);
 });
+
+test("M12 chat composer hides placeholder after Enter and removes focus outline", () => {
+  const page = read("src/components/SpaceCanvasPage.tsx");
+  const css = read("src/app/globals.css");
+  assert.match(page, /const \[chatPlaceholderHidden, setChatPlaceholderHidden\] = useState\(false\)/);
+  assert.match(page, /setChatPlaceholderHidden\(true\)/);
+  assert.match(page, /placeholder=\{chatPlaceholderHidden \? undefined :/);
+  assert.match(css, /\.chat-input:focus,\s*\.chat-input:focus-visible \{ outline: none !important; box-shadow: none !important; \}/);
+  assert.match(css, /\.chat-send:focus-visible,\s*\.chat-stop:focus-visible \{ outline: none; box-shadow: none; \}/);
+});

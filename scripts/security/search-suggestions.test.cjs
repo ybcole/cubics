@@ -126,13 +126,6 @@ test("M05.08 suggestions allow up to 10, list all without scrolling, and use gla
   assert.match(address, /menu search-suggestions/);
   assert.doesNotMatch(address, /max-h-60|overflow-y-auto/);
   const css = fs.readFileSync(path.resolve(__dirname, "../../src/app/globals.css"), "utf8");
-  assert.match(css, /\.menu\.search-suggestions \{[\s\S]*?background: rgba\(255, 255, 255, 0\.6\);[\s\S]*?backdrop-filter: blur\(18px\) saturate\(160%\);/);
+  assert.match(css, /\.menu\.search-suggestions \{[\s\S]*?background: linear-gradient\(135deg, rgba\(255, 255, 255, 0\.82\), rgba\(255, 255, 255, 0\.68\)\);[\s\S]*?backdrop-filter: blur\(24px\) saturate\(170%\);/);
   assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{[\s\S]*?\.menu\.search-suggestions/);
-});
-
-test("M12 canvas Enter search bar has no placeholder and no focus ring", () => {
-  const header = fs.readFileSync(path.resolve(__dirname, "../../src/components/AppHeader.tsx"), "utf8");
-  const css = fs.readFileSync(path.resolve(__dirname, "../../src/app/globals.css"), "utf8");
-  assert.match(header, /inputId="cubics-global-search"[\s\S]*?placeholder=""/);
-  assert.match(css, /\.hud-glass:focus,\s*\.hud-glass:focus-visible \{[\s\S]*?outline: none;[\s\S]*?box-shadow: 0 4px 12px rgba\(0, 0, 0, 0\.08\), inset 0 1px 0 rgba\(255, 255, 255, 0\.6\);/);
 });

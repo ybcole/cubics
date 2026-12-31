@@ -126,11 +126,14 @@ export function AppHeader({
     if (accountTimer.current) clearTimeout(accountTimer.current);
   }, []);
 
-  // Clicking the canvas (outside the HUD) dismisses it. Never while a modal is open.
+  // Tab interaction dismisses the HUD; panning the empty canvas or using the
+  // chat keeps it available.
   useEffect(() => {
     if (!open || createOpen || joinOpen || settingsOpen || spaceDialog) return;
     const onDown = (e: PointerEvent) => {
-      if (!hudRef.current?.contains(e.target as Node)) onClose();
+      if (hudRef.current?.contains(e.target as Node)) return;
+      const target = e.target as Element | null;
+      if (target?.closest?.(".react-rnd, .widget-card")) onClose();
     };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
@@ -157,8 +160,6 @@ export function AppHeader({
       document.removeEventListener("keydown", onKey);
     };
   }, [spacesOpen, accountOpen, spaceMenu]);
-
-  if (!open) return null;
 
   const spaces = rooms
     .filter((room) => room.id !== LOCAL_HOME_ID)
@@ -412,7 +413,11 @@ const showTip = (e: { currentTarget: HTMLElement }, label: string, flip: boolean
 
   return (
     <>
-      <div ref={hudRef} className="absolute inset-x-0 top-0 z-40 pointer-events-none">
+      <div
+        ref={hudRef}
+        className={`hud-root absolute inset-x-0 top-0 z-40 pointer-events-none ${open ? "is-open" : "is-closed"}`}
+        aria-hidden={!open}
+      >
         <div className="flex items-start gap-4 px-6 pt-4">
           {/* Top-left: the current space. Hovering lists all spaces. */}
           <div
@@ -491,7 +496,7 @@ const showTip = (e: { currentTarget: HTMLElement }, label: string, flip: boolean
                   onSearchNavigate(url);
                   onClose();
                 }}
-                placeholder=""
+                placeholder="Search or enter a URL"
               />
             </div>
           </div>

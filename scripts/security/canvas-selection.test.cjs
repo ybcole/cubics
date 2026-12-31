@@ -44,3 +44,17 @@ test("M10/M12 right-click inside a selected guest page opens the same selection 
   assert.match(page, /selectedIdsRef\.current\.has\(widgetId\)/);
   assert.match(page, /const scaleX = rect\.width \/ Math\.max\(1, view\.clientWidth \|\| rect\.width\)/);
 });
+
+test("M12 canvas panning keeps HUD/search/chat enabled; tab interaction hides chrome smoothly", () => {
+  const page = read("src/components/SpaceCanvasPage.tsx");
+  const header = read("src/components/AppHeader.tsx");
+  const css = read("src/app/globals.css");
+  assert.doesNotMatch(page, /cubics:collapse-sidebar/);
+  assert.doesNotMatch(page.slice(page.indexOf("const handlePanStart"), page.indexOf("const handlePanMove")), /setChatOpen\(false\)/);
+  assert.match(page, /const hideCanvasChrome = useCallback\(\(\) => \{/);
+  assert.match(page, /const raiseWidget = useCallback\(\(id: string\) => \{[\s\S]*?hideCanvasChrome\(\);/);
+  assert.match(page, /if \(\(e\.target as Element \| null\)\?\.closest\?\.\("\.react-rnd, \.widget-card"\)\) setChatOpen\(false\)/);
+  assert.match(header, /if \(target\?\.closest\?\.\("\.react-rnd, \.widget-card"\)\) onClose\(\)/);
+  assert.match(header, /hud-root/);
+  assert.match(css, /\.hud-root\.is-closed \{[\s\S]*?opacity: 0;[\s\S]*?transition: opacity 180ms ease/);
+});
