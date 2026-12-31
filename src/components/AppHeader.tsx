@@ -118,9 +118,6 @@ export function AppHeader({
       setSpaceMenu(null);
       setSpaceDialog(null);
       setTip(null);
-      if (hudRef.current?.contains(document.activeElement)) {
-        (document.activeElement as HTMLElement | null)?.blur?.();
-      }
     }
   }, [open]);
 
@@ -129,15 +126,14 @@ export function AppHeader({
     if (accountTimer.current) clearTimeout(accountTimer.current);
   }, []);
 
-  // Clicking the canvas (outside the HUD) dismisses it. Never while a modal is open.
+  // Tab interaction dismisses the HUD; panning the empty canvas or using the
+  // chat keeps it available.
   useEffect(() => {
     if (!open || createOpen || joinOpen || settingsOpen || spaceDialog) return;
     const onDown = (e: PointerEvent) => {
+      if (hudRef.current?.contains(e.target as Node)) return;
       const target = e.target as Element | null;
-      if (hudRef.current?.contains(target as Node)) return;
-      // Canvas pan/zoom keeps the HUD available. Only interacting with a tab
-      // (moving, resizing, clicking its chrome or page) dismisses it.
-      if (target?.closest?.(".react-rnd, [data-widget-id], .widget-card, .widget-drag-handle")) onClose();
+      if (target?.closest?.(".react-rnd, .widget-card")) onClose();
     };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
@@ -419,7 +415,7 @@ const showTip = (e: { currentTarget: HTMLElement }, label: string, flip: boolean
     <>
       <div
         ref={hudRef}
-        className={`app-hud-shell absolute inset-x-0 top-0 z-40 pointer-events-none${open ? " is-open" : ""}`}
+        className={`hud-root absolute inset-x-0 top-0 z-40 pointer-events-none ${open ? "is-open" : "is-closed"}`}
         aria-hidden={!open}
       >
         <div className="flex items-start gap-4 px-6 pt-4">
