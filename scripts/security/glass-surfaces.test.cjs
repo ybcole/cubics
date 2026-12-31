@@ -47,10 +47,13 @@ test("History dropdown inside chat uses the glass menu surface", () => {
   assert.doesNotMatch(css, /\.chat-panel \.menu[^{]*backdrop-filter/);
 });
 
-test("secondary glass controls keep contrast against main glass panels", () => {
+test("nested UI uses a lighter secondary glass level while single surfaces stay original", () => {
   const css = read("src/app/globals.css");
-  assert.match(css, /\.widget-card \{[\s\S]*?background: rgba\(255, 255, 255, 0\.72\);[\s\S]*?backdrop-filter: blur\(20px\) saturate\(150%\);/);
-  assert.match(css, /\.input-base \{[\s\S]*?background: rgba\(255, 255, 255, 0\.46\);/);
-  assert.match(css, /\.btn-secondary \{[\s\S]*?background: rgba\(255, 255, 255, 0\.38\);/);
-  assert.match(css, /\.btn-primary,\s*\.chat-send-ready,\s*\.chat-stop,\s*\.chat-attach\.is-armed \{[\s\S]*?background: rgba\(17, 17, 17, 0\.78\);/);
+  assert.match(css, /\.chat-dock-open \.menu,\s*\.modal \.menu,\s*\.modal-settings \.menu,\s*\.chat-dock-open \.app-tooltip \{[\s\S]*?background: rgba\(255, 255, 255, 0\.28\);[\s\S]*?backdrop-filter: blur\(22px\) saturate\(170%\);/);
+  assert.match(css, /\.settings-sidebar \{[\s\S]*?background: rgba\(255, 255, 255, 0\.28\);/);
+  assert.match(css, /\.settings-live-row \{[\s\S]*?background: rgba\(255, 255, 255, 0\.28\);/);
+  // Single-layer controls stay in their original opaque/accent forms.
+  assert.match(css, /\.widget-card \{[^}]*@apply flex flex-col overflow-hidden relative bg-canvas/);
+  assert.match(css, /\.input-base \{[^}]*@apply px-3 py-2 text-body leading-5 bg-canvas/);
+  assert.match(css, /\.btn-primary \{ @apply bg-accent text-canvas hover:bg-accent-hover; \}/);
 });
