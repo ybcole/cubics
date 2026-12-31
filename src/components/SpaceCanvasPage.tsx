@@ -236,6 +236,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   const [widgets, setWidgets] = useState<Widget[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [newMessage, setNewMessage] = useState("");
+  const [chatPlaceholderHidden, setChatPlaceholderHidden] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   // id -> phase for messages that are briefly shown while the chat box is closed
   const [recentChat, setRecentChat] = useState<Record<string, "shown" | "fading">>({});
@@ -689,8 +690,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     const onDown = (e: MouseEvent) => {
       if (capturingRef.current) return;
       if (chatRootRef.current && !chatRootRef.current.contains(e.target as Node)) {
-        // Panning empty canvas keeps chat open; only tab interaction hides it.
-        if ((e.target as Element | null)?.closest?.(".react-rnd, .widget-card")) setChatOpen(false);
+        setChatOpen(false);
       }
     };
     const resetPointer = () => { chatPointerInsideRef.current = false; };
@@ -1170,6 +1170,8 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     if (e.button === 2) { startMarquee(e); return; }
     if (e.button !== undefined && e.button !== 0) return;
     gestures.flush();
+    window.dispatchEvent(new Event("cubics:collapse-sidebar"));
+    setChatOpen(false);
     if ((e.target as Element).closest(".widget-card, .widget-drag-handle, .react-rnd")) return;
     if (selectedIdsRef.current.size > 0 || selectionMenu) clearSelection();
     mainRef.current?.focus({ preventScroll: true });
@@ -1298,6 +1300,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   }, []);
 
   const newAiChat = useCallback(async () => {
+    setChatPlaceholderHidden(false);
     aiThreadSeq.current += 1;
     setAiThreadLoading(false);
     setAiError("");
@@ -1533,6 +1536,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     e.preventDefault();
     const content = newMessage.trim();
     if (!content && !(chatMode === "ai" && aiAttachment)) return;
+    setChatPlaceholderHidden(true);
     if (chatMode === "ai") { await sendAiMessage(content); return; }
     mainSocketRef.current?.emit("chat:send", { content, userName, userId: clerkUserId });
     setNewMessage("");
@@ -1575,6 +1579,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       setChatMenuOpen(false);
     }
     if (chatMode !== "ai") setAiAttachment(null);
+    setChatPlaceholderHidden(false);
   }, [chatMode, chatOpen]);
 
   useEffect(() => {
@@ -1875,15 +1880,9 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
 
   // Pressing a tab anywhere (header, body, or its guest page) brings it to the
   // front, like a desktop window.
-  const hideCanvasChrome = useCallback(() => {
-    setHeaderOpen(false);
-    setChatOpen(false);
-  }, []);
-
   const raiseWidget = useCallback((id: string) => {
-    hideCanvasChrome();
     setZOrder(prev => (prev.length > 0 && prev[prev.length - 1] === id ? prev : [...prev.filter(z => z !== id), id]));
-  }, [hideCanvasChrome]);
+  }, []);
 
   // A click inside a browser guest never reaches the host DOM, so the shell
   // reports which guest gained focus and we raise its tab.
@@ -1915,7 +1914,6 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         if (viewId !== webContentsId) continue;
         const widgetId = view.dataset.widgetId;
         if (!widgetId || !selectedIdsRef.current.has(widgetId)) return;
-        hideCanvasChrome();
         const rect = view.getBoundingClientRect();
         const scaleX = rect.width / Math.max(1, view.clientWidth || rect.width);
         const scaleY = rect.height / Math.max(1, view.clientHeight || rect.height);
@@ -1928,7 +1926,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         return;
       }
     });
-  }, [hideCanvasChrome]);
+  }, []);
 
   // Put the Cubics window itself into OS fullscreen. Runs inside the click
   // gesture. The desktop shell owns the transition exclusively (native window
@@ -2122,7 +2120,6 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     const inSelection = (targetId && selectedIdsRef.current.has(targetId)) ||
       pointInSelection(e.clientX, e.clientY);
     if (!inSelection) { setSelectionMenu(null); return; }
-    hideCanvasChrome();
     setSelectionMenu({
       x: Math.max(8, Math.min(e.clientX, window.innerWidth - 190)),
       y: Math.max(8, Math.min(e.clientY, window.innerHeight - 52)),
@@ -2440,7 +2437,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
               ref={chatInputRef}
               value={newMessage}
               onChange={(e) => setNewMessage(e.target.value)}
-              placeholder={chatMode === "ai" ? "Ask AI…" : "Message the space..."}
+              placeholder={chatPlaceholderHidden ? undefined : (chatMode === "ai" ? "Ask AI…" : "Message the space...")}
               maxLength={500}
               autoComplete="off"
               spellCheck={false}
@@ -2733,12 +2730,11 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
   }, [widget.id, roomId, setWidgets, localMode, persistGeometry]);
 
   const handleDragStart = useCallback(() => {
-    onActivate(widget.id);
     canvasWork.hold(widgetWorkHold.current);
     setZOrder(prev => [...prev.filter(id => id !== widget.id), widget.id]);
     setDraggingId(widget.id);
     (window as any).__CUBICS_DRAGGING_ID__ = widget.id;
-  }, [widget.id, setZOrder, setDraggingId, onActivate]);
+  }, [widget.id, setZOrder, setDraggingId]);
 
   const handleDragEnd = useCallback((_e: any, d: any) => {
     setDraggingId(null);
@@ -2748,13 +2744,12 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
   }, [setDraggingId, onDragStop]);
 
   const handleResizeStart = useCallback(() => {
-    onActivate(widget.id);
     setResizing(true);
     canvasWork.hold(widgetWorkHold.current);
     setZOrder(prev => [...prev.filter(id => id !== widget.id), widget.id]);
     setDraggingId(widget.id);
     (window as any).__CUBICS_DRAGGING_ID__ = widget.id;
-  }, [widget.id, setZOrder, setDraggingId, onActivate]);
+  }, [widget.id, setZOrder, setDraggingId]);
 
   const handleResizeEnd = useCallback((_e: any, _dir: any, ref: HTMLElement, _delta: any, pos: { x: number; y: number }) => {
     setResizing(false);
