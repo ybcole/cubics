@@ -1056,6 +1056,26 @@
     outline: none;
     box-shadow: none;
   }
+  /* Windows-style desktop marquee selection (right-button drag). */
+  .canvas-selection-box {
+    position: fixed;
+    z-index: 60;
+    pointer-events: none;
+    border: 1px solid #0078d7;
+    background: rgba(0, 120, 215, 0.18);
+    border-radius: 2px;
+    box-sizing: border-box;
+  }
+  .react-rnd.widget-selected {
+    outline: 2px solid #0078d7;
+    outline-offset: 2px;
+  }
+  .canvas-context-menu {
+    position: fixed;
+    z-index: 100000;
+    min-width: 172px;
+    padding: 4px;
+  }
 
   .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
   .no-scrollbar::-webkit-scrollbar { display: none; }

@@ -1,0 +1,34 @@
+"use strict";
+const test = require("node:test"), assert = require("node:assert/strict");
+const fs = require("node:fs"), path = require("node:path");
+const read = (p) => fs.readFileSync(path.resolve(__dirname, "../../", p), "utf8");
+
+test("M10/M12 right-drag marquee selects tabs with a Windows-style blue outline", () => {
+  const page = read("src/components/SpaceCanvasPage.tsx");
+  const css = read("src/app/globals.css");
+  assert.match(page, /if \(e\.button === 2\) \{ startMarquee\(e\); return; \}/);
+  assert.match(page, /if \(e\.button !== undefined && e\.button !== 0\) return;/);
+  assert.match(page, /const startMarquee = \(e: React\.PointerEvent\) => \{/);
+  assert.match(page, /isSelectingRef\.current = true/);
+  assert.match(page, /setMarquee\(\{ x: e\.clientX, y: e\.clientY, w: 0, h: 0 \}\)/);
+  assert.match(page, /const hits = widgetsRef\.current\.filter/);
+  assert.match(page, /selected=\{selectedIds\.has\(widget\.id\)\}/);
+  assert.match(page, /widget-selected/);
+  assert.match(css, /\.canvas-selection-box \{[\s\S]*?border: 1px solid #0078d7;[\s\S]*?background: rgba\(0, 120, 215, 0\.18\);/);
+  assert.match(css, /\.react-rnd\.widget-selected \{[\s\S]*?outline: 2px solid #0078d7;/);
+  assert.match(page, /cursor: marquee \? "crosshair"/);
+});
+
+test("M10/M12 right-click on a selection opens a menu whose first action deletes selected tabs", () => {
+  const page = read("src/components/SpaceCanvasPage.tsx");
+  assert.match(page, /const handleCanvasContextMenu = \(e: React\.MouseEvent\) => \{/);
+  assert.match(page, /const inSelection = \(targetId && selectedIdsRef\.current\.has\(targetId\)\)/);
+  assert.match(page, /onContextMenu=\{handleCanvasContextMenu\}/);
+  assert.match(page, /className="menu canvas-context-menu"/);
+  assert.match(page, /role="menuitem" className="menu-item menu-item-danger" onClick=\{deleteSelection\}/);
+  assert.match(page, /Delete \$\{selectedIds\.size\} tabs/);
+  assert.match(page, /const deleteSelection = useCallback\(\(\) => \{/);
+  assert.match(page, /for \(const id of ids\) deleteWidget\(id\);/);
+  assert.match(page, /onPointerDownCapture=\{handleActivate\}/);
+  assert.match(page, /data-widget-id=\{widget\.id\}/);
+});

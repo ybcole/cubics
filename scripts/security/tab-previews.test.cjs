@@ -223,7 +223,7 @@ test('M18 dragging blanks only the moved tab and pauses background capture',()=>
  const read=file=>fs.readFileSync(path.resolve(__dirname,'../../',file),'utf8');
  const page=read('src/components/SpaceCanvasPage.tsx'),css=read('src/app/globals.css'),streamed=read('src/components/StreamedTabView.tsx');
  // Resize and drag share handlers but only a drag gets the blanking class.
- assert.match(page, /className=\{`react-rnd \$\{isDragging && !resizing \? "dragging" : ""\}`\}/);
+ assert.match(page, /className=\{`react-rnd \$\{isDragging && !resizing \? "dragging" : ""\}[^`]*`\}/);
  assert.match(page, /canvasWork\.hold\(widgetWorkHold\.current\)/);
  assert.match(page, /canvasWork\.release\(widgetWorkHold\.current\)/);
  // The placeholder is a plain surface (no label) and never appears while resizing.
@@ -241,7 +241,7 @@ test('M18 streaming tabs stay live during camera motion and reflow while resizin
  assert.match(page, /const \[resizing, setResizing\] = useState\(false\)/);
  assert.match(page, /setResizing\(true\);/);
  assert.match(page, /setResizing\(false\);/);
- assert.match(page, /className=\{`react-rnd \$\{isDragging && !resizing \? "dragging" : ""\}`\}/);
+ assert.match(page, /className=\{`react-rnd \$\{isDragging && !resizing \? "dragging" : ""\}[^`]*`\}/);
  assert.match(view, /isResizing\?: boolean;/);
  assert.match(view, /display: isDragging && !isResizing \? "flex" : "none"/);
 });
@@ -285,5 +285,5 @@ test('M18 a tab drag blanks only that tab; the camera never hides content',()=>{
  assert.doesNotMatch(css,/\[data-camera-moving="true"\] [^{]*(webview|video|iframe)\s*\{[^}]*visibility: hidden/);
  // Per-Rnd drag class blanks only the moved card.
  assert.match(css,/\.react-rnd\.dragging webview/);
- assert.match(page,/className=\{`react-rnd \$\{isDragging && !resizing \? "dragging" : ""\}`\}/);
+ assert.match(page,/className=\{`react-rnd \$\{isDragging && !resizing \? "dragging" : ""\}[^`]*`\}/);
 });

@@ -286,6 +286,13 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   const [roomOwnerId, setRoomOwnerId] = useState<string | null>(null);
   const isHome = roomName === "Home";
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [selectionMenu, setSelectionMenu] = useState<{ x: number; y: number } | null>(null);
+  const selectedIdsRef = useRef<Set<string>>(new Set());
+  const isSelectingRef = useRef(false);
+  const marqueeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressContextMenuRef = useRef(false);
   const [headerOpen, setHeaderOpen] = useState(false);
   const [zOrder, setZOrder] = useState<string[]>([]);
   // Maximize is a local, per-device view: the tab is promoted into the browser
@@ -1159,10 +1166,13 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   }, [widgets, stopTabNavigation]);
 
   const handlePanStart = (e: React.PointerEvent) => {
+    if (e.button === 2) { startMarquee(e); return; }
+    if (e.button !== undefined && e.button !== 0) return;
     gestures.flush();
     window.dispatchEvent(new Event("cubics:collapse-sidebar"));
     setChatOpen(false);
     if ((e.target as Element).closest(".widget-card, .widget-drag-handle, .react-rnd")) return;
+    if (selectedIdsRef.current.size > 0 || selectionMenu) clearSelection();
     mainRef.current?.focus({ preventScroll: true });
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     canvasWork.hold(interactionHold.current);
@@ -1177,10 +1187,12 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
   };
 
   const handlePanMove = (e: React.PointerEvent) => {
+    if (isSelectingRef.current) { updateMarquee(e); return; }
     gestures.pointer({ x: e.clientX, y: e.clientY });
   };
 
   const handlePanEnd = (e: React.PointerEvent) => {
+    if (isSelectingRef.current) { finishMarquee(e); return; }
     if (!isPanning.current) return;
     if (e.type === "pointerup") gestures.pointer({ x: e.clientX, y: e.clientY });
     gestures.endPan();
@@ -1966,6 +1978,130 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     return bridge.onFullscreenChange((on) => { if (!on) setMaximizedId(null); });
   }, []);
 
+  useEffect(() => {
+    selectedIdsRef.current = selectedIds;
+    if (selectionMenu && selectedIds.size === 0) setSelectionMenu(null);
+  }, [selectedIds, selectionMenu]);
+
+  useEffect(() => {
+    setSelectedIds(prev => {
+      if (prev.size === 0) return prev;
+      const existing = new Set(widgets.map(widget => widget.id));
+      const next = new Set([...prev].filter(id => existing.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [widgets]);
+
+  useEffect(() => {
+    if (!selectionMenu) return;
+    const close = (event: PointerEvent) => {
+      if (!(event.target as Element | null)?.closest?.(".canvas-context-menu")) setSelectionMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setSelectionMenu(null); };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [selectionMenu]);
+
+  const clearSelection = useCallback(() => {
+    selectedIdsRef.current = new Set();
+    setSelectedIds(new Set());
+    setSelectionMenu(null);
+  }, []);
+
+  const marqueeRect = useCallback((e: { clientX: number; clientY: number }) => {
+    const start = marqueeStartRef.current;
+    if (!start) return null;
+    return {
+      x: Math.min(start.x, e.clientX), y: Math.min(start.y, e.clientY),
+      w: Math.abs(e.clientX - start.x), h: Math.abs(e.clientY - start.y),
+    };
+  }, []);
+
+  const pointInSelection = useCallback((clientX: number, clientY: number) => {
+    const main = mainRef.current;
+    if (!main || selectedIdsRef.current.size === 0) return false;
+    const bounds = main.getBoundingClientRect();
+    const z = zoomRef.current || 1;
+    const wx = (clientX - bounds.left + camRef.current.x) / z;
+    const wy = (clientY - bounds.top + camRef.current.y) / z;
+    return widgetsRef.current.some(widget => selectedIdsRef.current.has(widget.id) &&
+      wx >= (widget.x ?? 0) && wx <= (widget.x ?? 0) + (widget.w ?? DEFAULT_W) &&
+      wy >= (widget.y ?? 0) && wy <= (widget.y ?? 0) + (widget.h ?? DEFAULT_H));
+  }, []);
+
+  const startMarquee = (e: React.PointerEvent) => {
+    if (e.button !== 2 || (e.target as Element).closest(".react-rnd")) return;
+    if (pointInSelection(e.clientX, e.clientY)) return;
+    e.preventDefault();
+    setSelectionMenu(null);
+    clearSelection();
+    marqueeStartRef.current = { x: e.clientX, y: e.clientY };
+    isSelectingRef.current = true;
+    setMarquee({ x: e.clientX, y: e.clientY, w: 0, h: 0 });
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const updateMarquee = (e: React.PointerEvent) => {
+    const next = marqueeRect(e);
+    if (next) setMarquee(next);
+  };
+
+  const finishMarquee = (e: React.PointerEvent) => {
+    const rect = marqueeRect(e);
+    isSelectingRef.current = false;
+    marqueeStartRef.current = null;
+    if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    }
+    setMarquee(null);
+    if (!rect || rect.w < 4 || rect.h < 4) { clearSelection(); return; }
+    suppressContextMenuRef.current = true;
+    window.setTimeout(() => { suppressContextMenuRef.current = false; }, 150);
+    const main = mainRef.current;
+    if (!main) return;
+    const bounds = main.getBoundingClientRect();
+    const z = zoomRef.current || 1;
+    const left = (rect.x - bounds.left + camRef.current.x) / z;
+    const top = (rect.y - bounds.top + camRef.current.y) / z;
+    const right = left + rect.w / z;
+    const bottom = top + rect.h / z;
+    const hits = widgetsRef.current.filter(widget => {
+      const wx = widget.x ?? 0, wy = widget.y ?? 0;
+      const ww = widget.w ?? DEFAULT_W, wh = widget.h ?? DEFAULT_H;
+      return wx < right && wx + ww > left && wy < bottom && wy + wh > top;
+    });
+    const next = new Set(hits.map(widget => widget.id));
+    selectedIdsRef.current = next;
+    setSelectedIds(next);
+  };
+
+  const handleCanvasContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (isSelectingRef.current) return;
+    if (suppressContextMenuRef.current) { suppressContextMenuRef.current = false; return; }
+    if (selectedIdsRef.current.size === 0) { setSelectionMenu(null); return; }
+    const target = (e.target as Element).closest<HTMLElement>("[data-widget-id]");
+    const targetId = target?.dataset.widgetId;
+    const inSelection = (targetId && selectedIdsRef.current.has(targetId)) ||
+      pointInSelection(e.clientX, e.clientY);
+    if (!inSelection) { setSelectionMenu(null); return; }
+    setSelectionMenu({
+      x: Math.max(8, Math.min(e.clientX, window.innerWidth - 190)),
+      y: Math.max(8, Math.min(e.clientY, window.innerHeight - 52)),
+    });
+  };
+
+  const deleteSelection = useCallback(() => {
+    const ids = [...selectedIdsRef.current];
+    setSelectionMenu(null);
+    clearSelection();
+    for (const id of ids) deleteWidget(id);
+  }, [clearSelection, deleteWidget]);
+
   const handleCanvasPointerDown = (event: React.PointerEvent) => {
     stopTabNavigation();
     gestures.flush();
@@ -1988,6 +2124,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         isDragging={draggingId === widget.id}
         zIndex={1000 + Math.max(0, (depth.get(widget.id) ?? 0))}
         isTopmost={zOrder.length > 0 && zOrder[zOrder.length - 1] === widget.id}
+        selected={selectedIds.has(widget.id)}
         roomId={roomId}
         localMode={localMode}
         currentUserId={clerkUserId}
@@ -2007,7 +2144,7 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
       />
     ));
   }, [widgets, zoom, lodZoom, draggingId, zOrder, roomId, localMode, clerkUserId, userName,
-    deleteWidget, duplicateWidget, toggleMaximizeWidget, maximizedId, maximizedViewport, raiseWidget, convertToLive, updateWidgetUrl, persistGeometry]);
+    deleteWidget, duplicateWidget, toggleMaximizeWidget, maximizedId, maximizedViewport, raiseWidget, convertToLive, updateWidgetUrl, persistGeometry, selectedIds]);
 
   return (
     <div className="h-screen relative overflow-hidden">
@@ -2028,7 +2165,8 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
         onPointerUp={handlePanEnd}
         onPointerCancel={handlePanEnd}
         onLostPointerCapture={handlePanEnd}
-        style={{ overflow: "clip", cursor: isPanningActive || draggingId ? "grabbing" : "grab", touchAction: "none" }}
+        onContextMenu={handleCanvasContextMenu}
+        style={{ overflow: "clip", cursor: marquee ? "crosshair" : isPanningActive || draggingId ? "grabbing" : "grab", touchAction: "none" }}
       >
         <div
           ref={worldRef}
@@ -2052,6 +2190,29 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
           </div>
         </div>
       </main>
+
+      {marquee && (
+        <div
+          className="canvas-selection-box"
+          aria-hidden="true"
+          style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }}
+        />
+      )}
+
+      {selectionMenu && selectedIds.size > 0 && (
+        <div
+          className="menu canvas-context-menu"
+          role="menu"
+          aria-label="Selection actions"
+          style={{ left: selectionMenu.x, top: selectionMenu.y }}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <button type="button" role="menuitem" className="menu-item menu-item-danger" onClick={deleteSelection}>
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{selectedIds.size > 1 ? `Delete ${selectedIds.size} tabs` : "Delete tab"}</span>
+          </button>
+        </div>
+      )}
 
       {!maximizedId && (
       <div
@@ -2480,6 +2641,7 @@ interface WidgetRendererProps {
   isDragging: boolean;
   zIndex: number;
   isTopmost: boolean;
+  selected: boolean;
   roomId: string;
   localMode?: boolean;
   currentUserId?: string | null;
@@ -2498,7 +2660,7 @@ interface WidgetRendererProps {
   persistGeometry?: (widgetId: string, geometry: { x: number; y: number; w: number; h: number }) => boolean;
 }
 
-const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isDragging, zIndex, isTopmost, roomId, localMode, currentUserId, currentUserName, onDelete, onDuplicate, onToggleMaximize, maximized, viewport, onActivate, onGoLive, onUrlChange, setDraggingId, setZOrder, setWidgets, persistGeometry }: WidgetRendererProps) {
+const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isDragging, zIndex, isTopmost, selected, roomId, localMode, currentUserId, currentUserName, onDelete, onDuplicate, onToggleMaximize, maximized, viewport, onActivate, onGoLive, onUrlChange, setDraggingId, setZOrder, setWidgets, persistGeometry }: WidgetRendererProps) {
   const w = widget.w || DEFAULT_W;
   const h = widget.h || DEFAULT_H;
   const lastEmitRef = useRef(0);
@@ -2579,7 +2741,7 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
   return (
     <Rnd
       scale={maximized ? 1 : zoom}
-      className={`react-rnd ${isDragging && !resizing ? "dragging" : ""}`}
+      className={`react-rnd ${isDragging && !resizing ? "dragging" : ""}${selected ? " widget-selected" : ""}`}
       size={size}
       position={position}
       bounds="parent"
@@ -2616,6 +2778,7 @@ const WidgetRenderer = memo(function WidgetRenderer({ widget, zoom, lodZoom, isD
     >
       <div
         className="h-full w-full"
+        data-widget-id={widget.id}
         onPointerDownCapture={handleActivate}
         onFocusCapture={handleActivate}
       >
