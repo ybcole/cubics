@@ -429,8 +429,8 @@
   /* Brand drop shadow (same as the search bar) for bare HUD icons. */
   .hud-shadow { filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.08)); }
 
-  /* Glassmorphism is limited to the search bar and its suggestion dropdown.
-     Every other surface that floats above the canvas is opaque. */
+  /* Glassmorphism covers the search bar, suggestions, and every floating UI
+     surface; only tab/webpage content surfaces stay opaque for readability. */
   .hud-glass {
     background: rgba(255, 255, 255, 0.6);
     -webkit-backdrop-filter: blur(18px) saturate(160%);
@@ -439,18 +439,17 @@
     border-radius: 8px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   }
-  /* Opaque floating surfaces: menus, tooltips, chat and modal shells. Only the
-     search bar and its suggestions use glass. */
+  /* Floating surfaces use the same glass material as the search bar. */
   .menu,
   .app-tooltip,
   .chat-panel:not(.chat-panel-idle),
   .chat-composer {
-    background: var(--color-canvas);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    border: 1px solid var(--color-line);
+    background: rgba(255, 255, 255, 0.6);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.6);
     border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   }
   /* Search suggestions share the search bar's glass material; they list all
      returned items (up to 10) with no scrollbar. */
@@ -874,7 +873,7 @@
     @apply flex flex-col w-full max-h-[85vh] overflow-hidden bg-canvas border border-line rounded-lg shadow-md;
     animation: slideUp var(--duration) ease;
   }
-  /* Modal shells are opaque; only the search bar remains glass. */
+  /* Modal shells use glass; the transparent backdrop is unchanged. */
   .modal-backdrop-search {
     align-items: flex-start;
     padding-top: clamp(48px, 20dvh, 160px);
@@ -889,7 +888,7 @@
   .modal-md { max-width: 480px; }
   .modal-lg { max-width: 640px; }
   .modal-wide { max-width: 960px; height: 80vh; }
-  /* Settings is an opaque workspace, not a floating glass surface. */
+  /* Settings is a glass workspace surface. */
   .modal-settings {
     position: relative;
     max-width: 880px;
@@ -1096,6 +1095,71 @@
     z-index: 100000;
     min-width: 172px;
     padding: 4px;
+  }
+
+  /* Glassmorphism across every floating/UI surface. Tab/webpage content
+     surfaces (`.widget-card`) stay opaque so pages remain readable. */
+  .menu,
+  .app-tooltip,
+  .card,
+  .card-surface,
+  .modal,
+  .modal-settings,
+  .settings-sidebar,
+  .settings-live-row,
+  .chat-dock-open,
+  .chat-panel:not(.chat-panel-idle),
+  .chat-composer,
+  .app-header {
+    background: rgba(255, 255, 255, 0.6);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    border-color: rgba(255, 255, 255, 0.6);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  .chat-dock-open .chat-composer {
+    background: rgba(255, 255, 255, 0.45);
+    -webkit-backdrop-filter: blur(14px) saturate(150%);
+    backdrop-filter: blur(14px) saturate(150%);
+    border-color: rgba(255, 255, 255, 0.55);
+    box-shadow: none;
+  }
+  .chat-bubble {
+    background: rgba(255, 255, 255, 0.5);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+    backdrop-filter: blur(10px) saturate(140%);
+  }
+  .chat-bubble-self {
+    background: rgba(0, 0, 0, 0.05);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+    backdrop-filter: blur(10px) saturate(140%);
+  }
+  .chat-status {
+    background: rgba(255, 255, 255, 0.45);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .menu,
+    .app-tooltip,
+    .card,
+    .card-surface,
+    .modal,
+    .modal-settings,
+    .settings-sidebar,
+    .settings-live-row,
+    .chat-dock-open,
+    .chat-panel:not(.chat-panel-idle),
+    .chat-composer,
+    .app-header,
+    .chat-bubble,
+    .chat-bubble-self,
+    .chat-status {
+      background: var(--color-canvas);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      border-color: var(--color-line);
+    }
   }
 
   .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
