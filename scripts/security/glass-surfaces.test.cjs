@@ -46,3 +46,11 @@ test("History dropdown inside chat uses the glass menu surface", () => {
   // No nested glass override for chat menus.
   assert.doesNotMatch(css, /\.chat-panel \.menu[^{]*backdrop-filter/);
 });
+
+test("secondary glass controls keep contrast against main glass panels", () => {
+  const css = read("src/app/globals.css");
+  assert.match(css, /\.widget-card \{[\s\S]*?background: rgba\(255, 255, 255, 0\.72\);[\s\S]*?backdrop-filter: blur\(20px\) saturate\(150%\);/);
+  assert.match(css, /\.input-base \{[\s\S]*?background: rgba\(255, 255, 255, 0\.46\);/);
+  assert.match(css, /\.btn-secondary \{[\s\S]*?background: rgba\(255, 255, 255, 0\.38\);/);
+  assert.match(css, /\.btn-primary,\s*\.chat-send-ready,\s*\.chat-stop,\s*\.chat-attach\.is-armed \{[\s\S]*?background: rgba\(17, 17, 17, 0\.78\);/);
+});
