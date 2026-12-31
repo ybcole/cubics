@@ -1124,6 +1124,19 @@
     border-color: rgba(255, 255, 255, 0.55);
     box-shadow: none;
   }
+  /* The AI History popover sits inside the glass chat dock, so it uses a
+     lighter translucent layer instead of stacking a second 60% white panel. */
+  .chat-dock-open .menu.chat-history-menu {
+    background: rgba(255, 255, 255, 0.26);
+    -webkit-backdrop-filter: blur(22px) saturate(170%);
+    backdrop-filter: blur(22px) saturate(170%);
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    box-shadow: none;
+  }
+  .chat-history-menu .chat-history-open:hover,
+  .chat-history-menu .chat-history-open.is-active,
+  .chat-history-menu .chat-history-open.bg-hover { background: rgba(0, 0, 0, 0.055); }
+  .chat-history-menu .chat-history-delete:hover { background: rgba(0, 0, 0, 0.065); }
   .chat-bubble {
     background: rgba(255, 255, 255, 0.5);
     -webkit-backdrop-filter: blur(10px) saturate(140%);
