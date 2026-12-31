@@ -49,9 +49,9 @@ test("History dropdown inside chat uses the glass menu surface", () => {
 
 test("nested UI uses a lighter secondary glass level while single surfaces stay original", () => {
   const css = read("src/app/globals.css");
-  assert.match(css, /\.chat-dock-open \.menu,\s*\.modal \.menu,\s*\.modal-settings \.menu,\s*\.chat-dock-open \.app-tooltip \{[\s\S]*?background: rgba\(255, 255, 255, 0\.28\);[\s\S]*?backdrop-filter: blur\(22px\) saturate\(170%\);/);
-  assert.match(css, /\.settings-sidebar \{[\s\S]*?background: rgba\(255, 255, 255, 0\.28\);/);
-  assert.match(css, /\.settings-live-row \{[\s\S]*?background: rgba\(255, 255, 255, 0\.28\);/);
+  assert.match(css, /\.chat-dock-open \.menu,\s*\.modal \.menu,\s*\.modal-settings \.menu,\s*\.chat-dock-open \.app-tooltip \{[\s\S]*?background: linear-gradient\(135deg, rgba\(255, 255, 255, 0\.56\), rgba\(255, 255, 255, 0\.36\)\);[\s\S]*?backdrop-filter: blur\(24px\) saturate\(180%\);/);
+  assert.match(css, /\.settings-sidebar \{[\s\S]*?background: linear-gradient\(135deg, rgba\(255, 255, 255, 0\.5\), rgba\(255, 255, 255, 0\.3\)\);/);
+  assert.match(css, /\.settings-live-row \{[\s\S]*?background: linear-gradient\(135deg, rgba\(255, 255, 255, 0\.5\), rgba\(255, 255, 255, 0\.3\)\);/);
   // Single-layer controls stay in their original opaque/accent forms.
   assert.match(css, /\.widget-card \{[^}]*@apply flex flex-col overflow-hidden relative bg-canvas/);
   assert.match(css, /\.input-base \{[^}]*@apply px-3 py-2 text-body leading-5 bg-canvas/);
