@@ -126,6 +126,6 @@ test("M05.08 suggestions allow up to 10, list all without scrolling, and use gla
   assert.match(address, /menu search-suggestions/);
   assert.doesNotMatch(address, /max-h-60|overflow-y-auto/);
   const css = fs.readFileSync(path.resolve(__dirname, "../../src/app/globals.css"), "utf8");
-  assert.match(css, /\.menu\.search-suggestions \{[\s\S]*?background: linear-gradient\(135deg, rgba\(255, 255, 255, 0\.82\), rgba\(255, 255, 255, 0\.68\)\);[\s\S]*?backdrop-filter: blur\(24px\) saturate\(170%\);/);
+  assert.match(css, /\.menu\.search-suggestions \{[\s\S]*?background: rgba\(255, 255, 255, 0\.6\);[\s\S]*?backdrop-filter: blur\(18px\) saturate\(160%\);/);
   assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{[\s\S]*?\.menu\.search-suggestions/);
 });
