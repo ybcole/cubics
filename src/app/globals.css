@@ -429,8 +429,8 @@
   /* Brand drop shadow (same as the search bar) for bare HUD icons. */
   .hud-shadow { filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.08)); }
 
-  /* Glassmorphism is the search bar ONLY. Every other surface that floats
-     above the canvas is opaque, so menus/hover highlights never sit on glass. */
+  /* Glassmorphism is limited to the search bar and its suggestion dropdown.
+     Every other surface that floats above the canvas is opaque. */
   .hud-glass {
     background: rgba(255, 255, 255, 0.6);
     -webkit-backdrop-filter: blur(18px) saturate(160%);
@@ -439,8 +439,8 @@
     border-radius: 8px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   }
-  /* Opaque floating surfaces: menus, tooltips, chat and modal shells. The
-     search bar is the only glass surface. */
+  /* Opaque floating surfaces: menus, tooltips, chat and modal shells. Only the
+     search bar and its suggestions use glass. */
   .menu,
   .app-tooltip,
   .chat-panel:not(.chat-panel-idle),
@@ -451,6 +451,27 @@
     border: 1px solid var(--color-line);
     border-radius: 8px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  }
+  /* Search suggestions share the search bar's glass material; they list all
+     returned items (up to 10) with no scrollbar. */
+  .menu.search-suggestions {
+    background: rgba(255, 255, 255, 0.6);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+    overflow: hidden;
+  }
+  .menu.search-suggestions .menu-item:hover,
+  .menu.search-suggestions .menu-item.bg-hover { background: rgba(0, 0, 0, 0.06); }
+  @media (prefers-reduced-transparency: reduce) {
+    .menu.search-suggestions {
+      background: var(--color-canvas);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      border-color: var(--color-line);
+    }
   }
   /* Icon-only HUD buttons are bare: no surface, just the icon. */
   .hud-icon {

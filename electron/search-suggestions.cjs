@@ -7,7 +7,7 @@
 const GOOGLE_SUGGEST_URL = "https://suggestqueries.google.com/complete/search?client=firefox&q=";
 const DUCKDUCKGO_SUGGEST_URL = "https://duckduckgo.com/ac/?type=list&q=";
 const MAX_QUERY_LENGTH = 200;
-const MAX_ITEMS = 8;
+const MAX_ITEMS = 10;
 const MAX_LABEL_LENGTH = 120;
 const CACHE_TTL_MS = 5 * 60_000;
 const CACHE_MAX = 50;

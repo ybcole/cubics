@@ -115,3 +115,17 @@ test("M05.08 failed providers never throw and still return local suggestions", a
   assert.deepEqual(items, [{ kind: "tab", label: "Docs guide", url: "https://docs.example.com/guide" }]);
   assert.deepEqual(await suggestions.suggest({ query: "x" }), []);
 });
+
+test("M05.08 suggestions allow up to 10, list all without scrolling, and use glassmorphism", () => {
+  assert.equal(MAX_ITEMS, 10);
+  const remote = Array.from({ length: 14 }, (_, i) => `meta suggestion ${i}`);
+  const items = combineSuggestions({ query: "meta", openTabs: [], history: [], remote });
+  assert.equal(items.length, 10);
+  const address = fs.readFileSync(path.resolve(__dirname, "../../src/components/AddressField.tsx"), "utf8");
+  assert.match(address, /result\.items\.slice\(0, 10\)/);
+  assert.match(address, /menu search-suggestions/);
+  assert.doesNotMatch(address, /max-h-60|overflow-y-auto/);
+  const css = fs.readFileSync(path.resolve(__dirname, "../../src/app/globals.css"), "utf8");
+  assert.match(css, /\.menu\.search-suggestions \{[\s\S]*?background: rgba\(255, 255, 255, 0\.6\);[\s\S]*?backdrop-filter: blur\(18px\) saturate\(160%\);/);
+  assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{[\s\S]*?\.menu\.search-suggestions/);
+});

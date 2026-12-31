@@ -94,7 +94,7 @@ export default function AddressField({ url, onNavigate, onReload, canReload = tr
     const timer = setTimeout(() => {
       void window.cubics!.suggestAddress(query).then(result => {
         if (requestId !== requestRef.current) return;
-        setSuggestions(Array.isArray(result?.items) ? result.items.slice(0, 8) : []);
+        setSuggestions(Array.isArray(result?.items) ? result.items.slice(0, 10) : []);
         setActiveSuggestion(-1);
       }).catch(() => {
         if (requestId !== requestRef.current) return;
@@ -220,7 +220,7 @@ export default function AddressField({ url, onNavigate, onReload, canReload = tr
         </button>}
         {suggestions.length > 0 && (
           <div id={listId} role="listbox" aria-label="Address suggestions"
-            className={floating ? "menu !shadow-none !border-0 mt-2 max-h-60 overflow-y-auto" : "menu absolute left-0 right-0 top-full mt-1 z-50 max-h-60 overflow-y-auto"}>
+            className={floating ? "menu search-suggestions mt-2" : "menu search-suggestions absolute left-0 right-0 top-full mt-1 z-50"}>
             {suggestions.map((suggestion, index) => (
               <button key={`${suggestion.kind}:${suggestion.url || suggestion.label}`}
                 type="button" role="option" tabIndex={-1}
