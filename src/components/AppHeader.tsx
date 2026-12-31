@@ -496,7 +496,7 @@ const showTip = (e: { currentTarget: HTMLElement }, label: string, flip: boolean
                   onSearchNavigate(url);
                   onClose();
                 }}
-                placeholder="Search or enter a URL"
+                placeholder=""
               />
             </div>
           </div>

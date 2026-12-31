@@ -463,6 +463,14 @@
     border-radius: 8px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   }
+  /* The HUD search bar has no visible focus outline/ring; its glass edge is
+     the only affordance. */
+  .hud-glass:focus,
+  .hud-glass:focus-visible {
+    outline: none;
+    border-color: rgba(255, 255, 255, 0.6);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
   /* Floating surfaces use the same glass material as the search bar. */
   .menu,
   .app-tooltip,
