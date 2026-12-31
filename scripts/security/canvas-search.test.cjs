@@ -83,7 +83,8 @@ test('M12.06 canvas shortcut ignores controls/dialogs/repeats and uses existing 
   assert.match(header, /<AddressField/);
   assert.match(header, /inputId="cubics-global-search"/);
   assert.match(header, /\bheader\b/);
-  // Hidden until Enter, and frameless: no persistent `.app-header` bar.
-  assert.match(header, /if \(!open\) return null/);
+  // Summoned with Enter; hidden HUD fades smoothly instead of unmounting.
+  assert.match(header, /hud-root/);
+  assert.match(header, /is-open.*is-closed/);
   assert.doesNotMatch(header, /app-header/);
 });
