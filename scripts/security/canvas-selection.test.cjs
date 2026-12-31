@@ -32,3 +32,15 @@ test("M10/M12 right-click on a selection opens a menu whose first action deletes
   assert.match(page, /onPointerDownCapture=\{handleActivate\}/);
   assert.match(page, /data-widget-id=\{widget\.id\}/);
 });
+
+test("M10/M12 right-click inside a selected guest page opens the same selection menu", () => {
+  const main = read("electron/main.js");
+  const preload = read("electron/preload.js");
+  const page = read("src/components/SpaceCanvasPage.tsx");
+  assert.match(main, /guest\.on\("context-menu", \(_event, params\) => \{/);
+  assert.match(main, /host\.send\("cubics:guest-context-menu", \{ webContentsId: guest\.id, x, y \}\)/);
+  assert.match(preload, /onGuestContextMenu\(callback\)/);
+  assert.match(page, /bridge\.onGuestContextMenu\(\(\{ webContentsId, x, y \}\) => \{/);
+  assert.match(page, /selectedIdsRef\.current\.has\(widgetId\)/);
+  assert.match(page, /const scaleX = rect\.width \/ Math\.max\(1, view\.clientWidth \|\| rect\.width\)/);
+});

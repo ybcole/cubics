@@ -696,6 +696,13 @@ function createWindow(url) {
       } catch {}
     };
     guest.on("zoom-changed", (event) => { event.preventDefault(); resetGuestZoom(); });
+    guest.on("context-menu", (_event, params) => {
+      const host = guest.hostWebContents;
+      if (!host || host.isDestroyed() || !params) return;
+      const x = Number.isFinite(params.x) ? params.x : 0;
+      const y = Number.isFinite(params.y) ? params.y : 0;
+      try { host.send("cubics:guest-context-menu", { webContentsId: guest.id, x, y }); } catch {}
+    });
     guest.on("did-finish-load", resetGuestZoom);
     guest.on("did-navigate", resetGuestZoom);
     guest.on("did-navigate-in-page", resetGuestZoom);

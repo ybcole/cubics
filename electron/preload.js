@@ -32,6 +32,19 @@ const bridge = Object.freeze({
     ipcRenderer.on("cubics:fullscreen-changed", listener);
     return () => ipcRenderer.removeListener("cubics:fullscreen-changed", listener);
   },
+  // A guest page received a context-menu request; the host can map it to a
+  // selected tab menu without exposing native handles or page content.
+  onGuestContextMenu(callback) {
+    if (typeof callback !== "function") throw new TypeError("Callback required");
+    const listener = (_event, detail) => {
+      if (detail && Number.isSafeInteger(detail.webContentsId) && detail.webContentsId > 0 &&
+          Number.isFinite(detail.x) && Number.isFinite(detail.y)) {
+        callback({ webContentsId: detail.webContentsId, x: detail.x, y: detail.y });
+      }
+    };
+    ipcRenderer.on("cubics:guest-context-menu", listener);
+    return () => ipcRenderer.removeListener("cubics:guest-context-menu", listener);
+  },
   // A browser guest gained focus (clicked inside a tab); the host should raise it.
   onGuestFocus(callback) {
     if (typeof callback !== "function") throw new TypeError("Callback required");

@@ -1897,6 +1897,33 @@ export default function SpaceCanvasPage({ roomId, localMode = false }: SpaceCanv
     });
   }, [raiseWidget]);
 
+  // Right-click inside a selected guest page opens the selection menu at the
+  // guest pointer location (Electron reports guest CSS pixels).
+  useEffect(() => {
+    const bridge = window.cubics;
+    if (!bridge?.isElectron || typeof bridge.onGuestContextMenu !== "function") return;
+    return bridge.onGuestContextMenu(({ webContentsId, x, y }) => {
+      if (selectedIdsRef.current.size === 0) return;
+      for (const view of Array.from(document.querySelectorAll<HTMLElement>("webview[data-widget-id]"))) {
+        let viewId = 0;
+        try { viewId = (view as unknown as { getWebContentsId?: () => number }).getWebContentsId?.() ?? 0; } catch { viewId = 0; }
+        if (viewId !== webContentsId) continue;
+        const widgetId = view.dataset.widgetId;
+        if (!widgetId || !selectedIdsRef.current.has(widgetId)) return;
+        const rect = view.getBoundingClientRect();
+        const scaleX = rect.width / Math.max(1, view.clientWidth || rect.width);
+        const scaleY = rect.height / Math.max(1, view.clientHeight || rect.height);
+        const clientX = rect.left + x * scaleX;
+        const clientY = rect.top + y * scaleY;
+        setSelectionMenu({
+          x: Math.max(8, Math.min(clientX, window.innerWidth - 190)),
+          y: Math.max(8, Math.min(clientY, window.innerHeight - 52)),
+        });
+        return;
+      }
+    });
+  }, []);
+
   // Put the Cubics window itself into OS fullscreen. Runs inside the click
   // gesture. The desktop shell owns the transition exclusively (native window
   // fullscreen); only a plain browser uses the web Fullscreen API.
