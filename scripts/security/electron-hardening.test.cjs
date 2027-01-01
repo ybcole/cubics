@@ -19,6 +19,25 @@ test("M04 app sandbox, webview hardening and native sender validation",()=>{
   assert.doesNotMatch(read("src/components/PersonalTabView.tsx"),/\ballowpopups\b/);
   assert.doesNotMatch(read("src/components/StreamedTabView.tsx"),/\ballowpopups\b/);
 });
+test("M04 guest sessions present a canonical Chrome UA with consistent client hints",()=>{
+  const main=read("electron/main.js");
+  const identity=read("electron/browser-identity.cjs");
+  const suggestions=read("electron/search-suggestions.cjs");
+  assert.match(identity,/function canonicalChromeUserAgent\(source\)/);
+  assert.match(identity,/AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\$\{full\} Safari\/537\.36/);
+  assert.match(main,/const ua = canonicalChromeUserAgent\(ses\.getUserAgent\(\)\);/);
+  assert.match(main,/ses\.setUserAgent\(ua, ACCEPT_LANGUAGE\)/);
+  assert.match(main,/const userAgent = canonicalChromeUserAgent\(sessionUa\);/);
+  assert.match(main,/acceptLanguage: ACCEPT_LANGUAGE/);
+  assert.match(main,/process\.getSystemVersion/);
+  assert.match(identity,/const ACCEPT_LANGUAGE = "en-US,en";/);
+  assert.match(identity,/const ACCEPT_LANGUAGE_HEADER = "en-US,en;q=0\.9";/);
+  assert.match(identity,/"Google Chrome";v="\$\{major\}"/);
+  // Never keep Electron or the app product token in the visible UA.
+  assert.doesNotMatch(main,/replace\(\/ Electron/);
+  // Main-process suggestion fetches must not use Node's "node" User-Agent.
+  assert.match(suggestions,/\.\.\.chromeRequestHeaders\(\)/);
+});
 test("M04 preload has narrow versioned methods not arbitrary IPC",()=>{
   const preload=read("electron/preload.js");
   assert.match(preload,/bridgeVersion:\s*1/);

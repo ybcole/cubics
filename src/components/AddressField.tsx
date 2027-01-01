@@ -206,7 +206,7 @@ export default function AddressField({ url, onNavigate, onReload, canReload = tr
           readOnly={!editable}
           placeholder={placeholder}
           aria-label="Tab URL or search"
-          className={header ? "input-base input-sm w-full !pl-9 !pr-3 hud-glass"
+          className={header ? "input-base input-sm hud-search w-full !pl-9 !pr-3 hud-glass"
             : floating ? "input-base w-full !py-4 !pl-12 !pr-32"
             : `tab-control w-full min-w-0 h-7 rounded-md border border-line bg-canvas text-small text-fg
             outline-none focus:border-line-strong focus:ring-1 focus:ring-line-strong

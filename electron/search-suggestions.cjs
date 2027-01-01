@@ -4,7 +4,9 @@
  * Google is tried first; DuckDuckGo is a silent failover. The main process
  * fetches without cookies, credentials or renderer-supplied URLs. */
 
-const GOOGLE_SUGGEST_URL = "https://suggestqueries.google.com/complete/search?client=firefox&q=";
+const { chromeRequestHeaders } = require("./browser-identity.cjs");
+
+const GOOGLE_SUGGEST_URL = "https://suggestqueries.google.com/complete/search?client=chrome&hl=en&q=";
 const DUCKDUCKGO_SUGGEST_URL = "https://duckduckgo.com/ac/?type=list&q=";
 const MAX_QUERY_LENGTH = 200;
 const MAX_ITEMS = 10;
@@ -116,7 +118,7 @@ function createSearchSuggestions({ fetchImpl = globalThis.fetch, timeoutMs = 250
   async function fetchSuggestions(url, query) {
     const response = await fetchImpl(url + encodeURIComponent(query), {
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { Accept: "application/json" },
+      headers: { Accept: "application/json", ...chromeRequestHeaders() },
       redirect: "error",
       credentials: "omit",
     });

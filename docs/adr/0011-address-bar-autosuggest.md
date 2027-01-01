@@ -15,7 +15,7 @@ The Personal/Live/Shared Safari-style address field only accepted a URL and had 
 ## Decision
 
 1. The renderer debounces address input for 200ms and invokes a single narrow IPC method, `cubics:suggest`. It does not fetch suggestion providers itself.
-2. Electron main validates the caller with the existing trusted-renderer boundary, bounds the query to 2–200 characters, rejects control characters and requests only fixed HTTPS endpoints: Google Suggest (`client=firefox`), then DuckDuckGo's `/ac/` endpoint as a silent failover when Google fails or returns no phrases.
+2. Electron main validates the caller with the existing trusted-renderer boundary, bounds the query to 2–200 characters, rejects control characters and requests only fixed HTTPS endpoints: Google Suggest (`client=chrome`, with a canonical Chrome User-Agent/client hints so requests match the guest browser), then DuckDuckGo's `/ac/` endpoint as a silent failover when Google fails or returns no phrases.
 3. Main performs the request without cookies, credentials or identity (`credentials: "omit"`, `redirect: "error"`, bounded timeout). There is no renderer-supplied endpoint, header, body or redirect target.
 4. Query text that looks like a URL or hostname stays local and is never sent to a provider. Only search-shaped text reaches Google/DuckDuckGo.
 5. Results combine, in order: matching open guest tabs (authoritative URL and title), bounded in-memory navigation history for the same Cubics window, then remote search phrases. URLs are restricted to HTTP(S) without credentials; labels are bounded and deduplicated; at most eight rows are returned.

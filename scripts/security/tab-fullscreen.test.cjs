@@ -19,6 +19,18 @@ test("Maximize fills the device screen: native window fullscreen + scale-1 layou
   // Native fullscreen goes through the versioned bridge, with a browser fallback.
   assert.match(canvas, /setFullscreen\(on\)/);
   assert.match(canvas, /requestFullscreen/);
+  // Restoring a tab only restores the tab: the Electron window stays fullscreen.
+  assert.match(canvas, /if \(next\) \{\s*applyDesktopFullscreen\(true\);\s*\} else if \(!window\.cubics\?\.isElectron\) \{/s);
+});
+
+test("A new tab opens at the viewport dimensions it would have maximized", () => {
+  const canvas = read("src/components/SpaceCanvasPage.tsx");
+  assert.match(canvas, /const getNewTabSize = useCallback\(\(\) => \{/);
+  assert.match(canvas, /const \{ width, height \} = viewportSizeRef\.current;/);
+  assert.match(canvas, /w: Math\.round\(width > 0 \? width : DEFAULT_W\)/);
+  assert.match(canvas, /h: Math\.round\(height > 0 \? height : DEFAULT_H\)/);
+  assert.match(canvas, /const \{ w, h \} = getNewTabSize\(\);\s*\n\s*await addWidgetFromUrl\(\{ title, url, w, h \}\);/);
+  assert.doesNotMatch(canvas, /addWidgetFromUrl\(\{ title, url, w: DEFAULT_W, h: DEFAULT_H \}\)/);
 });
 
 test("Native fullscreen IPC is sender-validated, boolean-only and presentation-only", () => {

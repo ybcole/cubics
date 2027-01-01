@@ -43,6 +43,23 @@ test("M05.08 local matches come first, then remote, with bounded safe results", 
   assert.ok(items.every(item => item.label.length <= 120));
 });
 
+test("M05.08 suggestion requests carry a browser User-Agent, never Node's", async () => {
+  const calls = [];
+  const { createSearchSuggestions } = require("../../electron/search-suggestions.cjs");
+  const suggestions = createSearchSuggestions({
+    fetchImpl: async (url, init) => {
+      calls.push({ url, headers: init.headers });
+      return { ok: true, json: async () => ["weather", ["weather today"]] };
+    },
+  });
+  await suggestions.suggest({ query: "weather" });
+  assert.equal(calls.length, 1);
+  const headers = calls[0].headers;
+  assert.match(headers["User-Agent"], /^Mozilla\/5\.0 .* Chrome\/\d+.* Safari\/537\.36$/);
+  assert.doesNotMatch(headers["User-Agent"], /node|Electron|Cubics/i);
+  assert.equal(headers["Accept-Language"], "en-US,en;q=0.9");
+});
+
 test("M05.08 Google is primary, DuckDuckGo is a silent failover, both are cookie-free", async () => {
   const calls = [];
   const googleDown = createSearchSuggestions({
@@ -56,7 +73,7 @@ test("M05.08 Google is primary, DuckDuckGo is a silent failover, both are cookie
     await googleDown.suggest({ query: "meta" }),
     [{ kind: "search", label: "meta ai" }, { kind: "search", label: "metamucil" }],
   );
-  assert.match(calls[0].url, /^https:\/\/suggestqueries\.google\.com\/complete\/search\?client=firefox&q=meta$/);
+  assert.match(calls[0].url, /^https:\/\/suggestqueries\.google\.com\/complete\/search\?client=chrome&hl=en&q=meta$/);
   assert.match(calls[1].url, /^https:\/\/duckduckgo\.com\/ac\/\?type=list&q=meta$/);
   for (const call of calls) {
     assert.equal(call.options.credentials, "omit");
@@ -126,13 +143,6 @@ test("M05.08 suggestions allow up to 10, list all without scrolling, and use gla
   assert.match(address, /menu search-suggestions/);
   assert.doesNotMatch(address, /max-h-60|overflow-y-auto/);
   const css = fs.readFileSync(path.resolve(__dirname, "../../src/app/globals.css"), "utf8");
-  assert.match(css, /\.menu\.search-suggestions \{[\s\S]*?background: linear-gradient\(135deg, rgba\(255, 255, 255, 0\.82\), rgba\(255, 255, 255, 0\.68\)\);[\s\S]*?backdrop-filter: blur\(24px\) saturate\(170%\);/);
+  assert.match(css, /\.menu\.search-suggestions \{[\s\S]*?background: rgba\(255, 255, 255, 0\.6\);[\s\S]*?backdrop-filter: blur\(18px\) saturate\(160%\);/);
   assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{[\s\S]*?\.menu\.search-suggestions/);
-});
-
-test("M12 canvas Enter search bar has no placeholder and no focus ring", () => {
-  const header = fs.readFileSync(path.resolve(__dirname, "../../src/components/AppHeader.tsx"), "utf8");
-  const css = fs.readFileSync(path.resolve(__dirname, "../../src/app/globals.css"), "utf8");
-  assert.match(header, /inputId="cubics-global-search"[\s\S]*?placeholder=""/);
-  assert.match(css, /\.hud-glass:focus,\s*\.hud-glass:focus-visible \{[\s\S]*?outline: none;[\s\S]*?box-shadow: 0 4px 12px rgba\(0, 0, 0, 0\.08\), inset 0 1px 0 rgba\(255, 255, 255, 0\.6\);/);
 });

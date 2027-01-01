@@ -431,6 +431,15 @@ function canUseNative(contents, requestingUrl, permission) {
   });
 }
 
+// Electron's default UA carries both the app token (e.g. Cubics/1.0.0) and
+// Electron/45.0.0; Google's bot checks flag that fingerprint as "unusual
+// traffic", so every session and main-process request presents a canonical
+// Chrome identity (see browser-identity.cjs).
+const {
+  ACCEPT_LANGUAGE, canonicalChromeUserAgent, chromeClientHintsPlatform,
+  chromeVersionFrom,
+} = require("./browser-identity.cjs");
+
 function setupSession(ses = session.defaultSession) {
   if (configuredSessions.has(ses)) return;
   configuredSessions.add(ses);
@@ -438,10 +447,9 @@ function setupSession(ses = session.defaultSession) {
   // Never modify remote frame-blocking headers, CSP or cross-origin policies.
   // Chromium sites control their own framing; later native WebContentsView
   // replaces disallowed embedded frames (M07).
-  const ua = ses.getUserAgent().replace(/ Electron\/[\d.]+/g, "");
-  ses.setUserAgent(ua, "en-US,en");
-  const chromeFull = /Chrome\/([\d.]+)/.exec(ua)?.[1] || "156.0.0.0";
-  const chromeMajor = chromeFull.split(".")[0] || "156";
+  const ua = canonicalChromeUserAgent(ses.getUserAgent());
+  ses.setUserAgent(ua, ACCEPT_LANGUAGE);
+  const { full: chromeFull, major: chromeMajor } = chromeVersionFrom(ua);
   // Electron's UA-CH still says Chromium/Electron even after the UA is cleaned.
   // Present a consistent Chrome brand set for both headers and JS client hints
   // so sign-in providers and Cloudflare Turnstile don't loop on bot checks.
@@ -557,16 +565,15 @@ async function applyGuestUaOverride(guest) {
   try {
     const sessionUa = guest.session?.getUserAgent?.() ||
       session.defaultSession.getUserAgent();
-    const userAgent = sessionUa.replace(/ Electron\/[\d.]+/g, "");
-    const full = /Chrome\/([\d.]+)/.exec(userAgent)?.[1] || String(process.versions.chrome || "156.0.0.0");
-    const major = full.split(".")[0] || "156";
-    const platform = process.platform === "darwin" ? "macOS"
-      : process.platform === "win32" ? "Windows" : "Linux";
-    const platformVersion = typeof app.getSystemVersion === "function" ? app.getSystemVersion() : "";
+    const userAgent = canonicalChromeUserAgent(sessionUa);
+    const { full, major } = chromeVersionFrom(userAgent);
+    const platform = chromeClientHintsPlatform();
+    const platformVersion = typeof app.getSystemVersion === "function" ? app.getSystemVersion()
+      : typeof process.getSystemVersion === "function" ? process.getSystemVersion() : "";
     const architecture = process.arch === "arm64" ? "arm" : "x86";
     const params = {
       userAgent,
-      acceptLanguage: "en-US,en",
+      acceptLanguage: ACCEPT_LANGUAGE,
       platform,
       userAgentMetadata: {
         brands: [
